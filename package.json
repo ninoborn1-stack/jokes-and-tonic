@@ -1,0 +1,25 @@
+{
+  "name": "jokes-and-tonic-tickets",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Ticketseite für Jokes & Tonic – Paderborn unfiltered (KamPBar)",
+  "main": "server.js",
+  "type": "commonjs",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning server.js",
+    "dev": "node --disable-warning=ExperimentalWarning --watch server.js",
+    "test": "node --disable-warning=ExperimentalWarning --test test/*.test.js"
+  },
+  "dependencies": {
+    "@fontsource/bebas-neue": "^5.3.0",
+    "@fontsource/inter": "^5.3.0",
+    "@fontsource/monoton": "^5.3.0",
+    "express": "^5.3.0",
+    "jsqr": "^1.4.0",
+    "nodemailer": "^10.6.1",
+    "qrcode": "^1.5.4"
+  }
+}

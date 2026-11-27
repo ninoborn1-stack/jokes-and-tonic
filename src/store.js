@@ -1,0 +1,246 @@
+const crypto = require('crypto');
+const config = require('./config');
+const { db, tx } = require('./db');
+const { typeLabel } = require('./format');
+
+const nowIso = () => new Date().toISOString();
+const newId = (bytes = 12) => crypto.randomBytes(bytes).toString('base64url');
+const typeById = Object.fromEntries(config.ticketTypes.map((t) => [t.id, t]));
+
+class UserError extends Error {
+  constructor(message, status = 400) { super(message); this.status = status; }
+}
+
+// Ein Ticket "belegt" einen Platz, wenn es bezahlt ist oder in einer noch laufenden Reservierung steckt.
+const OCCUPIED_SQL = `
+  SELECT COUNT(*) AS n FROM tickets t JOIN orders o ON o.id = t.order_id
+  WHERE t.event_id = ? AND (t.status = 'valid' OR (t.status = 'pending' AND o.status = 'pending' AND o.expires_at > ?))`;
+
+function occupied(eventId, type) {
+  const sql = type ? `${OCCUPIED_SQL} AND t.type = ?` : OCCUPIED_SQL;
+  const args = type ? [eventId, nowIso(), type] : [eventId, nowIso()];
+  return db.prepare(sql).get(...args).n;
+}
+
+function getEvent(id) {
+  return db.prepare('SELECT * FROM events WHERE id = ?').get(id);
+}
+
+function salesOpen(ev) {
+  if (!ev || ev.cancelled) return false;
+  const close = new Date(ev.start_utc).getTime() - config.salesCloseMinutesBeforeStart * 60000;
+  return Date.now() < close;
+}
+
+function availability(ev) {
+  const sold = occupied(ev.id) + ev.door_sales;
+  const remaining = Math.max(0, config.event.capacity - sold);
+  const types = config.ticketTypes.map((t) => {
+    let left = remaining;
+    if (t.limitPerEvent) left = Math.min(left, Math.max(0, t.limitPerEvent - occupied(ev.id, t.id)));
+    return { id: t.id, label: t.label, price: t.price, note: t.note, remaining: left };
+  });
+  return { remaining, capacity: config.event.capacity, soldOut: remaining === 0, types };
+}
+
+function publicEvent(ev) {
+  return {
+    id: ev.id, date: ev.date, doors: ev.doors, start: ev.start,
+    cancelled: !!ev.cancelled, salesOpen: salesOpen(ev), ...availability(ev),
+  };
+}
+
+/** Kommende Termine (ab heute), für die Startseite. */
+function upcomingEvents(limit = 6) {
+  const rows = db.prepare('SELECT * FROM events WHERE start_utc > ? ORDER BY date LIMIT ?').all(nowIso(), limit);
+  return rows.map(publicEvent);
+}
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+/**
+ * Legt eine Bestellung mit Reservierung an. Prüfung + Anlegen passieren in einer Transaktion,
+ * damit nie mehr als die Kapazität verkauft wird.
+ */
+function createOrder({ eventId, items, name, email, provider }) {
+  name = String(name || '').trim().slice(0, 120);
+  email = String(email || '').trim().toLowerCase().slice(0, 200);
+  if (name.length < 2) throw new UserError('Bitte gib deinen Namen an.');
+  if (!EMAIL_RE.test(email)) throw new UserError('Bitte gib eine gültige E-Mail-Adresse an.');
+  if (!config.paymentProviders.includes(provider)) throw new UserError('Unbekannte Zahlungsart.');
+
+  const wanted = [];
+  for (const [type, qtyRaw] of Object.entries(items || {})) {
+    const qty = Number(qtyRaw);
+    if (!typeById[type]) throw new UserError('Unbekannte Ticketart.');
+    if (!Number.isInteger(qty) || qty < 0) throw new UserError('Ungültige Anzahl.');
+    if (qty > 0) wanted.push({ type, qty });
+  }
+  const total = wanted.reduce((s, w) => s + w.qty, 0);
+  if (total === 0) throw new UserError('Bitte wähle mindestens ein Ticket.');
+  if (total > config.maxTicketsPerOrder) throw new UserError(`Maximal ${config.maxTicketsPerOrder} Tickets pro Bestellung.`);
+
+  return tx(() => {
+    const ev = getEvent(eventId);
+    if (!ev) throw new UserError('Termin nicht gefunden.', 404);
+    if (!salesOpen(ev)) throw new UserError('Für diesen Termin ist der Online-Verkauf beendet.');
+    const av = availability(ev);
+    if (total > av.remaining) {
+      throw new UserError(av.remaining === 0 ? 'Leider ausverkauft.' : `Es sind nur noch ${av.remaining} Plätze frei.`, 409);
+    }
+    for (const w of wanted) {
+      const t = av.types.find((x) => x.id === w.type);
+      if (w.qty > t.remaining) {
+        throw new UserError(t.remaining === 0 ? `${t.label} ist vergriffen.` : `${t.label}: nur noch ${t.remaining} verfügbar.`, 409);
+      }
+    }
+
+    const id = newId(16);
+    const created = nowIso();
+    const expires = new Date(Date.now() + config.reservationMinutes * 60000).toISOString();
+    const totalCents = wanted.reduce((s, w) => s + w.qty * typeById[w.type].price, 0);
+    db.prepare(`INSERT INTO orders (id, event_id, name, email, status, total_cents, provider, created_at, expires_at)
+                VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?)`)
+      .run(id, ev.id, name, email, totalCents, provider, created, expires);
+    const ins = db.prepare(`INSERT INTO tickets (id, order_id, event_id, type, price_cents, status) VALUES (?, ?, ?, ?, ?, 'pending')`);
+    for (const w of wanted) for (let i = 0; i < w.qty; i++) ins.run(newId(12), id, ev.id, w.type, typeById[w.type].price);
+    return getOrder(id);
+  });
+}
+
+function getOrder(id) {
+  const o = db.prepare('SELECT * FROM orders WHERE id = ?').get(id);
+  if (!o) return null;
+  o.tickets = db.prepare('SELECT * FROM tickets WHERE order_id = ? ORDER BY rowid').all(id);
+  o.event = getEvent(o.event_id);
+  return o;
+}
+
+/**
+ * Markiert eine Bestellung als bezahlt (idempotent). Kommt eine Zahlung erst nach Ablauf der
+ * Reservierung an, werden die Tickets trotzdem ausgestellt; ist der Abend inzwischen voll,
+ * wird das in der Notiz vermerkt, damit Helene manuell erstatten kann.
+ */
+function markPaid(orderId, { providerRef } = {}) {
+  return tx(() => {
+    const o = db.prepare('SELECT * FROM orders WHERE id = ?').get(orderId);
+    if (!o) throw new UserError('Bestellung nicht gefunden.', 404);
+    if (o.status === 'paid') return { order: getOrder(orderId), changed: false };
+    if (o.status === 'cancelled') throw new UserError('Bestellung wurde storniert.', 409);
+
+    let note = o.note;
+    if (o.status === 'expired' || new Date(o.expires_at) <= new Date()) {
+      const ev = getEvent(o.event_id);
+      const count = db.prepare('SELECT COUNT(*) n FROM tickets WHERE order_id = ?').get(orderId).n;
+      const freeNow = config.event.capacity - (occupied(ev.id) + ev.door_sales);
+      if (count > freeNow) note = `ÜBERBUCHT: Zahlung kam nach Ablauf der Reservierung (${count} Tickets, ${freeNow} frei). Bitte prüfen/erstatten.`;
+    }
+    db.prepare(`UPDATE orders SET status = 'paid', paid_at = ?, provider_ref = COALESCE(?, provider_ref), note = ? WHERE id = ?`)
+      .run(nowIso(), providerRef || null, note || null, orderId);
+    db.prepare(`UPDATE tickets SET status = 'valid' WHERE order_id = ?`).run(orderId);
+    return { order: getOrder(orderId), changed: true };
+  });
+}
+
+function cancelPending(orderId) {
+  db.prepare(`UPDATE orders SET status = 'cancelled' WHERE id = ? AND status = 'pending'`).run(orderId);
+  db.prepare(`UPDATE tickets SET status = 'void' WHERE order_id = ? AND status = 'pending'`).run(orderId);
+}
+
+function expireStale() {
+  const now = nowIso();
+  tx(() => {
+    const stale = db.prepare(`SELECT id FROM orders WHERE status = 'pending' AND expires_at <= ?`).all(now);
+    for (const { id } of stale) {
+      db.prepare(`UPDATE orders SET status = 'expired' WHERE id = ?`).run(id);
+      db.prepare(`UPDATE tickets SET status = 'void' WHERE order_id = ? AND status = 'pending'`).run(id);
+    }
+  });
+}
+
+function markEmailSent(orderId) {
+  db.prepare('UPDATE orders SET email_sent_at = ? WHERE id = ?').run(nowIso(), orderId);
+}
+
+// ---------- Einlass ----------
+
+function checkIn(code, eventId) {
+  code = String(code || '').trim();
+  const m = code.match(/(?:JT1:)?([A-Za-z0-9_-]{16})$/);
+  if (!m) return { result: 'invalid', message: 'Kein gültiger Ticket-Code' };
+  return tx(() => {
+    const t = db.prepare(`SELECT t.*, o.name, o.status AS order_status FROM tickets t JOIN orders o ON o.id = t.order_id WHERE t.id = ?`).get(m[1]);
+    if (!t) return { result: 'invalid', message: 'Ticket unbekannt' };
+    const ticket = { id: t.id, type: t.type, typeLabel: typeLabel(t.type), name: t.name, eventId: t.event_id };
+    if (t.status !== 'valid') return { result: 'invalid', message: 'Ticket nicht bezahlt oder storniert', ticket };
+    if (eventId && t.event_id !== eventId) return { result: 'wrong_event', message: `Ticket gilt für ${t.event_id}`, ticket };
+    if (t.checked_in_at) return { result: 'used', message: 'Ticket wurde bereits benutzt', ticket, checkedInAt: t.checked_in_at };
+    const at = nowIso();
+    db.prepare('UPDATE tickets SET checked_in_at = ? WHERE id = ? AND checked_in_at IS NULL').run(at, t.id);
+    return { result: 'ok', message: 'Gültig – viel Spaß!', ticket, checkedInAt: at };
+  });
+}
+
+function undoCheckIn(ticketId) {
+  db.prepare('UPDATE tickets SET checked_in_at = NULL WHERE id = ?').run(String(ticketId));
+}
+
+function eventStats(eventId) {
+  const ev = getEvent(eventId);
+  if (!ev) return null;
+  const row = db.prepare(`SELECT COUNT(*) AS sold, COALESCE(SUM(price_cents),0) AS revenue,
+      SUM(CASE WHEN checked_in_at IS NOT NULL THEN 1 ELSE 0 END) AS checkedIn
+      FROM tickets WHERE event_id = ? AND status = 'valid'`).get(eventId);
+  const byType = db.prepare(`SELECT type, COUNT(*) AS n FROM tickets WHERE event_id = ? AND status = 'valid' GROUP BY type`).all(eventId);
+  return {
+    event: ev, sold: row.sold, revenueCents: row.revenue, checkedIn: row.checkedIn || 0,
+    doorSales: ev.door_sales, byType, ...availability(ev),
+  };
+}
+
+function adjustDoorSales(eventId, delta) {
+  return tx(() => {
+    const ev = getEvent(eventId);
+    if (!ev) throw new UserError('Termin nicht gefunden.', 404);
+    const next = Math.max(0, ev.door_sales + Math.sign(delta));
+    if (delta > 0 && availability(ev).remaining === 0) throw new UserError('Ausverkauft – kein Platz mehr frei.', 409);
+    db.prepare('UPDATE events SET door_sales = ? WHERE id = ?').run(next, eventId);
+    return next;
+  });
+}
+
+/** Freitickets (Gästeliste), werden direkt gültig und belegen einen Platz. */
+function createGuestTickets({ eventId, name, email, qty }) {
+  qty = Number(qty);
+  if (!Number.isInteger(qty) || qty < 1 || qty > 10) throw new UserError('Anzahl 1–10.');
+  name = String(name || '').trim();
+  if (!name) throw new UserError('Name fehlt.');
+  return tx(() => {
+    const ev = getEvent(eventId);
+    if (!ev) throw new UserError('Termin nicht gefunden.', 404);
+    if (availability(ev).remaining < qty) throw new UserError('Nicht genug Plätze frei.', 409);
+    const id = newId(16);
+    const now = nowIso();
+    db.prepare(`INSERT INTO orders (id, event_id, name, email, status, total_cents, provider, created_at, expires_at, paid_at)
+                VALUES (?, ?, ?, ?, 'paid', 0, 'guest', ?, ?, ?)`).run(id, eventId, name, String(email || '').trim().toLowerCase(), now, now, now);
+    const ins = db.prepare(`INSERT INTO tickets (id, order_id, event_id, type, price_cents, status) VALUES (?, ?, ?, 'guest', 0, 'valid')`);
+    for (let i = 0; i < qty; i++) ins.run(newId(12), id, eventId);
+    return getOrder(id);
+  });
+}
+
+function listOrders(eventId) {
+  return db.prepare(`SELECT o.*, (SELECT COUNT(*) FROM tickets t WHERE t.order_id = o.id) AS qty,
+      (SELECT COUNT(*) FROM tickets t WHERE t.order_id = o.id AND t.checked_in_at IS NOT NULL) AS checked_in
+      FROM orders o WHERE o.event_id = ? AND o.status IN ('paid','pending') ORDER BY o.created_at DESC`).all(eventId);
+}
+
+function allEvents() {
+  return db.prepare('SELECT * FROM events ORDER BY date').all();
+}
+
+module.exports = {
+  UserError, typeById, getEvent, publicEvent, upcomingEvents, createOrder, getOrder, markPaid,
+  cancelPending, expireStale, markEmailSent, checkIn, undoCheckIn, eventStats, adjustDoorSales,
+  createGuestTickets, listOrders, allEvents,
+};

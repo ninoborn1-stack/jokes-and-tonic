@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Deine Tickets · Jokes &amp; Tonic</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body class="plain">
+  <main class="narrow">
+    <a class="brand" href="/">Jokes <span>&amp;</span> Tonic</a>
+    <div id="out" class="card" style="margin-top:20px"><p class="muted">Bestellung wird geladen …</p></div>
+  </main>
+  <script>
+    (async () => {
+      const out = document.getElementById('out');
+      const id = location.pathname.split('/').pop();
+      const euro = (c) => (c / 100).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
+      const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+      const res = await fetch(`/api/order/${encodeURIComponent(id)}`);
+      if (!res.ok) { out.innerHTML = '<h1>Nicht gefunden</h1><p>Diese Bestellung gibt es nicht. Prüf bitte den Link aus deiner E-Mail.</p>'; return; }
+      const o = await res.json();
+      const head = `<p class="muted" style="margin:0">${esc(o.event.dateLong)} · Einlass ${o.event.doors} · Beginn ${o.event.start}<br>KamPBar, Kamp 25, Paderborn</p>`;
+      if (o.status === 'paid') {
+        out.innerHTML = `<h1 class="neon" style="font-size:2.4rem">Danke, ${esc(o.name)}!</h1>${head}
+          <p>${o.emailSent ? `Deine Tickets sind per E-Mail an <b>${esc(o.email)}</b> unterwegs.` : 'Hier sind deine Tickets.'}
+          Zeig die QR-Codes am Einlass. Jeder Code gilt einmal.</p>
+          <p class="muted" style="font-size:.9rem">Tipp: Mach einen Screenshot oder speicher dir diese Seite.</p>
+          <div class="tickets-list">${o.tickets.map((t, i) => `
+            <div class="ticket-card">
+              <div class="t-type">Ticket ${i + 1}/${o.tickets.length} · ${esc(t.label)}</div>
+              <img src="${t.qr}" alt="QR-Code für Ticket ${i + 1}" width="260" height="260">
+              <div class="code">${esc(t.id)}</div>
+              ${t.type === 'reduced' ? '<div style="color:#b45309;font-size:.85rem;margin-top:6px">Nachweis für Ermäßigung mitbringen</div>' : ''}
+            </div>`).join('')}</div>
+          <p class="muted" style="margin-top:20px;font-size:.9rem">Summe ${euro(o.total)} · Bestellung ${esc(o.id.slice(0, 8))}</p>`;
+      } else if (o.status === 'pending') {
+        out.innerHTML = `<h1>Zahlung ausstehend</h1>${head}<p>Wir haben noch keine Zahlungsbestätigung. Das kann ein paar Sekunden dauern, die Seite aktualisiert sich gleich.</p>`;
+        setTimeout(() => location.reload(), 4000);
+      } else {
+        out.innerHTML = `<h1>Bestellung ${o.status === 'expired' ? 'abgelaufen' : 'storniert'}</h1>${head}<p>Die Reservierung ist nicht mehr gültig. Du kannst <a href="/#tickets">neue Tickets bestellen</a>.</p>`;
+      }
+    })();
+  </script>
+</body>
+</html>

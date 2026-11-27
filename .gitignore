@@ -1,0 +1,6 @@
+node_modules/
+data/
+.env
+_fotos-original/
+.DS_Store
+dist/

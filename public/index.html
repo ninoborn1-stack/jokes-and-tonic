@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Jokes &amp; Tonic – Paderborn unfiltered · Tickets</title>
+  <meta name="description" content="Stand-up-Comedy jeden ersten Donnerstag in der KamPBar Paderborn. Mit Helene von Troja, Profis und Newcomern aus ganz Deutschland. Jetzt Tickets sichern.">
+  <meta property="og:title" content="Jokes & Tonic – Paderborn unfiltered">
+  <meta property="og:description" content="Stand-up-Comedy jeden ersten Donnerstag in der KamPBar. Tickets online.">
+  <meta property="og:image" content="/img/bar-buehne.jpg">
+  <meta name="theme-color" content="#07040d">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="preload" href="fonts/monoton-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="wrap">
+      <a class="brand" href="./">Jokes <span>&amp;</span> Tonic</a>
+      <a class="btn primary small" href="#tickets">Tickets</a>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <img class="hero-bg" src="img/bar-buehne.jpg" alt="" fetchpriority="high">
+      <div class="wrap hero-grid">
+        <div class="hero-text">
+          <p class="hero-pre">Stand-up-Comedy in der KamPBar</p>
+          <h1 class="hero-title neon">Jokes<br>&amp; Tonic</h1>
+          <p class="hero-sub">Paderborn unfiltered</p>
+          <p class="hero-lead">Jeden ersten Donnerstag mit der Berliner Stand-up-Comedienne Helene von Troja, coolen Profis und Newcomern aus ganz Deutschland. Lasst uns gemeinsam einen mega lustigen Abend haben.</p>
+          <a class="hero-link" href="#tickets">Alle Termine &amp; Tickets ↓</a>
+        </div>
+
+        <aside class="next-show" id="next-show" aria-label="Nächste Show">
+          <div class="ns-top">
+            <span class="ns-label">Nächste Show</span>
+            <span class="ns-status" id="ns-status"></span>
+          </div>
+          <div class="ns-date">
+            <span class="ns-day" id="ns-day">–</span>
+            <span class="ns-rest"><b id="ns-weekday">Donnerstag</b><span id="ns-month"></span></span>
+          </div>
+          <p class="ns-meta" id="ns-meta">Einlass 18:30 · Beginn 19:30 · KamPBar</p>
+          <div class="ns-bar"><i id="ns-bar" style="width:0"></i></div>
+          <div class="ns-cut" aria-hidden="true"></div>
+          <div class="ns-bottom">
+            <div><span class="ns-small">Tickets</span><b id="ns-price">ab 16,99 €</b></div>
+            <a class="btn primary" id="ns-cta" href="#tickets">Tickets sichern</a>
+          </div>
+          <p class="ns-more" id="ns-more"></p>
+        </aside>
+      </div>
+    </section>
+
+    <div class="band" aria-label="Jeden ersten Donnerstag, KamPBar Paderborn, Einlass 18:30, Beginn 19:30, 60 Plätze">
+      <div class="band-track" aria-hidden="true">
+        <span>Jeden 1. Donnerstag</span><i>✦</i><span class="o">KamPBar Paderborn</span><i>✦</i><span>Einlass 18:30</span><i>✦</i><span class="o">Show 19:30</span><i>✦</i><span>Nur 60 Plätze</span><i>✦</i><span class="o">Stand-up unfiltered</span><i>✦</i>
+        <span>Jeden 1. Donnerstag</span><i>✦</i><span class="o">KamPBar Paderborn</span><i>✦</i><span>Einlass 18:30</span><i>✦</i><span class="o">Show 19:30</span><i>✦</i><span>Nur 60 Plätze</span><i>✦</i><span class="o">Stand-up unfiltered</span><i>✦</i>
+      </div>
+    </div>
+
+    <section id="tickets" class="tickets-sec">
+      <div class="wrap">
+        <div class="sec-head">
+          <h2>Tickets</h2>
+          <p class="muted">Termin wählen, Tickets wählen, fertig. Deine Tickets kommen direkt per E-Mail, mit einem QR-Code pro Person. Keine Rückgabe, aber weitergeben geht jederzeit.</p>
+        </div>
+        <p class="notice" id="cancel-msg" hidden></p>
+        <form class="ticket-grid" id="checkout" novalidate>
+          <div class="tg-main">
+            <h3 class="step-h"><span>1</span>Termin wählen</h3>
+            <div class="dates" id="dates" role="group" aria-label="Termin wählen"><p class="muted">Termine werden geladen …</p></div>
+
+            <h3 class="step-h"><span>2</span>Tickets wählen</h3>
+            <div class="capacity" id="capacity" hidden>
+              <p id="cap-text"></p>
+              <div class="bar"><i id="cap-bar" style="width:0"></i></div>
+            </div>
+            <div class="types" id="types"></div>
+            <p class="box-office" id="box-office"></p>
+          </div>
+
+          <aside class="card summary">
+            <h3 class="step-h"><span>3</span>Bestellen</h3>
+            <p class="muted sum-date" id="sum-date"></p>
+            <ul class="sum-lines" id="sum-lines"></ul>
+            <div class="sum-total"><span>Gesamt</span><b id="sum-total">0,00 €</b></div>
+            <p class="tax-note" id="tax-note"></p>
+            <label class="field">Name<input name="name" autocomplete="name" required maxlength="120"></label>
+            <label class="field">E-Mail (hierhin kommen die Tickets)<input name="email" type="email" autocomplete="email" required maxlength="200"></label>
+            <fieldset class="pay-options" id="pay-options"><legend>Zahlungsart</legend></fieldset>
+            <label class="check"><input type="checkbox" name="acceptTerms" required>
+              <span>Ich akzeptiere die <a href="agb.html" target="_blank">AGB</a> und die <a href="datenschutz.html" target="_blank">Datenschutzerklärung</a>. Bei Veranstaltungstickets gibt es kein Widerrufsrecht und keine Rückgabe.</span></label>
+            <button class="btn primary block" id="buy" disabled>Zahlungspflichtig bestellen</button>
+            <p class="error form-error" id="form-error" role="alert"></p>
+          </aside>
+        </form>
+      </div>
+    </section>
+
+    <section id="show" class="show">
+      <div class="wrap">
+        <div class="show-grid">
+          <h2 class="show-title"><span>Ungefiltert</span><span class="o">lustig.</span></h2>
+          <figure class="show-photo">
+            <img src="img/helene-1.jpg" alt="Helene von Troja vor einer bunten Wand" loading="lazy">
+            <figcaption class="sticker"><small>Eure Gastgeberin</small>Helene<br>von Troja</figcaption>
+          </figure>
+          <div class="show-body">
+            <p class="show-lead">Jeden Monat holt Helene Stand-up-Comedians nach Paderborn. Keine Fernseh-Show, kein Filter, nur Mikro, Bühne und ihr direkt davor.</p>
+            <ol class="show-list">
+              <li><b>01</b><div><h3>Profis</h3><p>Gestandene Comedians aus ganz Deutschland, die wissen, was sie tun.</p></div></li>
+              <li><b>02</b><div><h3>Newcomer</h3><p>Frische Stimmen, die du hier siehst, bevor sie alle kennen.</p></div></li>
+              <li><b>03</b><div><h3>Überraschung</h3><p>Das Line-up verrät Helene kurz vorher auf Instagram. Wer folgt, weiß es zuerst.</p></div></li>
+            </ol>
+            <a class="btn ig" href="https://www.instagram.com/helenevontroja_" target="_blank" rel="noopener">@helenevontroja_ auf Instagram →</a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="location" class="section-alt">
+      <div class="wrap">
+        <h2>Die KamPBar</h2>
+        <p class="muted" style="max-width:60ch">Drinks, Kunst an den Wänden und eine kleine Bühne mitten in der Paderborner Innenstadt. Komm früh, hol dir was an der Bar und such dir einen guten Platz.</p>
+        <div class="gallery">
+          <img src="img/bar-bottles.jpg" alt="Bar mit Flaschenregal in der KamPBar" loading="lazy">
+          <img src="img/bar-mural.jpg" alt="Großes Wandgemälde in der KamPBar" loading="lazy">
+          <img src="img/bar-theke.jpg" alt="Theke der KamPBar" loading="lazy">
+          <img src="img/bar-engel.jpg" alt="Wandbild mit Engel in der KamPBar" loading="lazy">
+        </div>
+        <p style="margin-top:20px"><a class="btn ig" href="https://www.instagram.com/diekampbar" target="_blank" rel="noopener">@diekampbar auf Instagram</a></p>
+      </div>
+    </section>
+
+    <section id="faq">
+      <div class="wrap faq" style="max-width:800px">
+        <h2>FAQ</h2>
+        <details><summary>Wie bekomme ich mein Ticket?</summary><p>Direkt nach der Zahlung per E-Mail, mit einem QR-Code pro Ticket. Zeig den Code am Einlass auf dem Handy oder ausgedruckt.</p></details>
+        <details><summary>Kann ich mein Ticket weitergeben?</summary><p>Ja. Die Tickets sind nicht personalisiert. Jeder QR-Code gilt genau einmal, also gib ihn nur an eine Person weiter.</p></details>
+        <details><summary>Kann ich mein Ticket zurückgeben?</summary><p>Nein, eine Rückerstattung ist leider nicht möglich. Du kannst dein Ticket aber an Freund:innen weitergeben.</p></details>
+        <details><summary>Wer bekommt den ermäßigten Preis?</summary><p>Studierende, Schüler:innen und Azubis. Bitte bring einen gültigen Nachweis mit, er wird am Einlass geprüft.</p></details>
+        <details><summary>Gibt es eine Abendkasse?</summary><p id="faq-box-office">Ja, solange noch Plätze frei sind. Online ist es günstiger und du hast deinen Platz sicher.</p></details>
+        <details><summary>Gibt es Sitzplätze?</summary><p>Ja, freie Platzwahl. Wer früher kommt, sitzt näher an der Bühne.</p></details>
+        <details><summary>Ich habe keine E-Mail bekommen.</summary><p>Schau bitte im Spam-Ordner nach. Wenn sie nicht auftaucht, schreib an <a href="mailto:comedyhelenevontroja@gmail.com">comedyhelenevontroja@gmail.com</a>.</p></details>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      <span>Jokes &amp; Tonic · eine Show von Helene von Troja</span>
+      <nav><a href="impressum.html">Impressum</a><a href="datenschutz.html">Datenschutz</a><a href="agb.html">AGB</a></nav>
+    </div>
+  </footer>
+
+  <script src="app.js" defer></script>
+</body>
+</html>

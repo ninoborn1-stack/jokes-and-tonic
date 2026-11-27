@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Admin · Jokes &amp; Tonic</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+  <style>
+    table { width: 100%; border-collapse: collapse; font-size: .92rem; }
+    th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+    th { color: var(--muted); font-weight: 600; font-size: .8rem; text-transform: uppercase; letter-spacing: .06em; }
+    td.num, th.num { text-align: right; }
+    tr.sel { background: rgba(139, 92, 246, .14); }
+    tbody tr[data-id] { cursor: pointer; }
+    .scroll { overflow-x: auto; }
+    .row { display: flex; gap: 12px; flex-wrap: wrap; align-items: end; }
+    .row label.field { flex: 1; min-width: 160px; margin: 0; }
+    .grid2 { display: grid; gap: 20px; }
+  </style>
+</head>
+<body class="plain">
+  <main class="wrap" style="padding:24px 0 80px">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+      <a class="brand" href="/">Jokes <span>&amp;</span> Tonic · Admin</a>
+      <a class="btn small" href="/scan">Zum Einlass-Scanner</a>
+    </div>
+
+    <form id="login" class="card narrow" hidden>
+      <h2>Admin-Login</h2>
+      <label class="field">Passwort<input type="password" id="pw" autocomplete="current-password"></label>
+      <button class="btn primary block">Anmelden</button>
+      <p class="error" id="login-err"></p>
+    </form>
+
+    <div id="app" class="grid2" hidden style="margin-top:20px">
+      <div id="warnings"></div>
+      <div class="card scroll">
+        <h3>Termine</h3>
+        <table>
+          <thead><tr><th>Termin</th><th class="num">Online</th><th class="num">Abendk.</th><th class="num">Frei</th><th class="num">Drin</th><th class="num">Online-Umsatz</th><th>Ticketarten</th></tr></thead>
+          <tbody id="events"></tbody>
+        </table>
+      </div>
+
+      <div class="card scroll" id="orders-card" hidden>
+        <div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center">
+          <h3 id="orders-title" style="margin:0">Bestellungen</h3>
+          <a class="btn small" id="csv" href="#">Gästeliste als CSV</a>
+        </div>
+        <table style="margin-top:12px">
+          <thead><tr><th>Name</th><th>E-Mail</th><th class="num">Tickets</th><th class="num">Drin</th><th class="num">Summe</th><th>Status</th><th></th></tr></thead>
+          <tbody id="orders"></tbody>
+        </table>
+      </div>
+
+      <form class="card" id="guest" hidden>
+        <h3>Gästeliste / Freitickets</h3>
+        <p class="muted" style="margin-top:0">Für Comedians, Presse, Begleitung. Belegt einen Platz; mit E-Mail wird das Ticket verschickt.</p>
+        <div class="row">
+          <label class="field">Name<input name="name" required></label>
+          <label class="field">E-Mail (optional)<input name="email" type="email"></label>
+          <label class="field" style="max-width:110px">Anzahl<input name="qty" type="number" min="1" max="10" value="1"></label>
+          <button class="btn primary">Anlegen</button>
+        </div>
+        <p class="error" id="guest-msg"></p>
+      </form>
+    </div>
+  </main>
+
+  <script>
+    (() => {
+      const $ = (s) => document.querySelector(s);
+      const euro = (c) => (c / 100).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
+      const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+      const labels = { early: 'Early', normal: 'Normal', reduced: 'Erm.', guest: 'Gast' };
+      let current = null;
+
+      const api = async (url, body) => {
+        const res = await fetch(url, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {});
+        if (res.status === 401) { $('#app').hidden = true; $('#login').hidden = false; throw new Error('Nicht angemeldet'); }
+        const d = await res.json();
+        if (!res.ok) throw new Error(d.error || 'Fehler');
+        return d;
+      };
+
+      $('#login').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const r = await fetch('/api/login/admin', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ secret: $('#pw').value }) });
+        if (!r.ok) { $('#login-err').textContent = r.status === 429 ? 'Zu viele Versuche.' : 'Passwort falsch.'; return; }
+        $('#login').hidden = true; load();
+      });
+
+      async function load() {
+        const d = await api('/api/admin/overview');
+        $('#app').hidden = false;
+        const w = [];
+        if (d.payments.includes('mock')) w.push('Testmodus: Es wird kein echtes Geld eingezogen (Zahlungsart „mock“ aktiv).');
+        if (!d.smtp) w.push('Kein Mailserver eingerichtet: Ticket-Mails werden nur als Datei in data/outbox gespeichert.');
+        $('#warnings').innerHTML = w.map((x) => `<p class="notice">${esc(x)}</p>`).join('');
+        $('#events').innerHTML = d.events.map((e) => `<tr data-id="${e.id}" class="${e.id === current ? 'sel' : ''}">
+          <td>${esc(e.label)}${e.cancelled ? ' <span class="badge bad">fällt aus</span>' : ''}</td>
+          <td class="num">${e.sold}</td><td class="num">${e.doorSales}</td><td class="num">${e.remaining}</td><td class="num">${e.checkedIn}</td>
+          <td class="num">${euro(e.revenue)}</td>
+          <td>${e.byType.map((t) => `${labels[t.type] || t.type} ${t.n}`).join(' · ') || '–'}</td></tr>`).join('');
+        document.querySelectorAll('#events tr').forEach((tr) => tr.onclick = () => { current = tr.dataset.id; load(); });
+        if (current) loadOrders(d.events.find((e) => e.id === current));
+      }
+
+      async function loadOrders(ev) {
+        const list = await api(`/api/admin/orders/${ev.id}`);
+        $('#orders-card').hidden = false; $('#guest').hidden = false;
+        $('#orders-title').textContent = `Bestellungen · ${ev.label}`;
+        $('#csv').href = `/api/admin/orders/${ev.id}.csv`;
+        $('#orders').innerHTML = list.length ? list.map((o) => `<tr>
+          <td>${esc(o.name)}${o.note ? `<div class="error" style="font-size:.8rem">${esc(o.note)}</div>` : ''}</td>
+          <td>${esc(o.email)}</td><td class="num">${o.qty}</td><td class="num">${o.checkedIn}</td><td class="num">${euro(o.total)}</td>
+          <td>${o.status === 'paid' ? `<span class="badge">${o.provider === 'guest' ? 'Gast' : 'bezahlt'}</span>` : '<span class="badge warn">reserviert</span>'}${o.status === 'paid' && !o.emailSent && o.email ? ' <span class="badge bad">Mail fehlt</span>' : ''}</td>
+          <td>${o.status === 'paid' && o.email ? `<button class="btn small" data-resend="${o.id}">Mail erneut</button>` : ''} <a class="btn small ghost" href="/bestellung/${o.id}" target="_blank">Tickets</a></td></tr>`).join('')
+          : '<tr><td colspan="7" class="muted">Noch keine Bestellungen.</td></tr>';
+        document.querySelectorAll('[data-resend]').forEach((b) => b.onclick = async () => {
+          b.disabled = true;
+          try { await api(`/api/admin/resend/${b.dataset.resend}`, {}); b.textContent = 'Gesendet ✓'; } catch (e) { alert(e.message); b.disabled = false; }
+        });
+      }
+
+      $('#guest').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const f = e.currentTarget;
+        try {
+          await api('/api/admin/guest', { eventId: current, name: f.name.value, email: f.email.value, qty: Number(f.qty.value) });
+          $('#guest-msg').textContent = ''; f.reset(); load();
+        } catch (err) { $('#guest-msg').textContent = err.message; }
+      });
+
+      fetch('/api/session/admin').then((r) => r.json()).then((s) => s.ok ? load() : ($('#login').hidden = false));
+    })();
+  </script>
+</body>
+</html>

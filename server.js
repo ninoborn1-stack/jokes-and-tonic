@@ -1,0 +1,258 @@
+require('./src/env').load();
+const path = require('path');
+const crypto = require('crypto');
+const express = require('express');
+const config = require('./src/config');
+const store = require('./src/store');
+const payments = require('./src/payments');
+const mailer = require('./src/mailer');
+const { euro, dateLong, typeLabel, escapeHtml } = require('./src/format');
+
+const app = express();
+app.disable('x-powered-by');
+app.set('trust proxy', 1);
+app.use(express.json({ limit: '20kb' }));
+app.use(express.urlencoded({ extended: false, limit: '20kb' }));
+
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'same-origin');
+  res.setHeader('X-Frame-Options', 'DENY');
+  next();
+});
+
+const pub = (f) => path.join(__dirname, 'public', f);
+
+// ---------- Anmeldung für Scanner & Admin (signiertes Cookie) ----------
+
+const sign = (v) => crypto.createHmac('sha256', config.secrets.sessionSecret).update(v).digest('base64url');
+const safeEq = (a, b) => {
+  const x = Buffer.from(String(a)); const y = Buffer.from(String(b));
+  return x.length === y.length && crypto.timingSafeEqual(x, y);
+};
+function cookies(req) {
+  return Object.fromEntries((req.headers.cookie || '').split(';').map((c) => c.trim().split('=')).filter((p) => p[0]).map(([k, ...v]) => [k, decodeURIComponent(v.join('='))]));
+}
+function setSession(res, role) {
+  const exp = Date.now() + (role === 'admin' ? 12 : 18) * 3600 * 1000;
+  const val = `${role}.${exp}`;
+  res.setHeader('Set-Cookie', `jt_${role}=${val}.${sign(val)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${18 * 3600}${config.isProduction ? '; Secure' : ''}`);
+}
+function hasSession(req, role) {
+  const raw = cookies(req)[`jt_${role}`];
+  if (!raw) return false;
+  const [r, exp, sig] = raw.split('.');
+  return r === role && Number(exp) > Date.now() && safeEq(sig, sign(`${r}.${exp}`));
+}
+const requireRole = (...roles) => (req, res, next) =>
+  roles.some((r) => hasSession(req, r)) ? next() : res.status(401).json({ error: 'Nicht angemeldet' });
+
+// Einfache Bremse gegen Durchprobieren von PIN/Passwort
+const attempts = new Map();
+function loginLimiter(req, res, next) {
+  const key = req.ip;
+  const a = attempts.get(key) || { n: 0, until: 0 };
+  if (a.until > Date.now()) return res.status(429).json({ error: 'Zu viele Versuche. Bitte kurz warten.' });
+  req.loginFail = () => { a.n++; if (a.n >= 5) { a.until = Date.now() + 5 * 60000; a.n = 0; } attempts.set(key, a); };
+  next();
+}
+
+app.post('/api/login/:role', loginLimiter, (req, res) => {
+  const role = req.params.role;
+  const expected = role === 'admin' ? config.secrets.adminPassword : role === 'scan' ? config.secrets.scanPin : null;
+  if (!expected || !safeEq(req.body.secret || '', expected)) { req.loginFail(); return res.status(401).json({ error: 'Falsch' }); }
+  attempts.delete(req.ip);
+  setSession(res, role);
+  res.json({ ok: true });
+});
+app.get('/api/session/:role', (req, res) => res.json({ ok: hasSession(req, req.params.role) }));
+
+// ---------- Öffentliche API ----------
+
+app.get('/api/events', (req, res) => {
+  res.json({
+    event: config.event,
+    boxOfficePrice: config.boxOfficePrice,
+    maxTicketsPerOrder: config.maxTicketsPerOrder,
+    kleinunternehmer: config.kleinunternehmer,
+    payments: payments.enabled(),
+    events: store.upcomingEvents(6),
+  });
+});
+
+app.post('/api/checkout', async (req, res, next) => {
+  try {
+    if (!req.body.acceptTerms) throw new store.UserError('Bitte bestätige die AGB.');
+    const order = store.createOrder({
+      eventId: req.body.eventId, items: req.body.items, name: req.body.name,
+      email: req.body.email, provider: req.body.provider,
+    });
+    const redirect = await payments.providers[order.provider].createPayment(order);
+    res.json({ redirect });
+  } catch (err) { next(err); }
+});
+
+async function fulfil(orderId, opts) {
+  const { order, changed } = store.markPaid(orderId, opts);
+  if (changed) {
+    try { await mailer.sendTickets(order); store.markEmailSent(order.id); }
+    catch (err) { console.error('[mail] Versand fehlgeschlagen für', order.id, err.message); }
+  }
+  return order;
+}
+
+app.get('/api/order/:id', (req, res) => {
+  const o = store.getOrder(req.params.id);
+  if (!o) return res.status(404).json({ error: 'Bestellung nicht gefunden' });
+  res.json({
+    id: o.id, status: o.status, name: o.name, email: o.email, total: o.total_cents,
+    expiresAt: o.expires_at, emailSent: !!o.email_sent_at,
+    event: { date: o.event.date, dateLong: dateLong(o.event.date), doors: o.event.doors, start: o.event.start },
+    tickets: o.status === 'paid'
+      ? o.tickets.map((t) => ({ id: t.id, type: t.type, label: typeLabel(t.type), qr: `/qr/${t.id}.png` }))
+      : o.tickets.map((t) => ({ type: t.type, label: typeLabel(t.type), price: t.price_cents })),
+  });
+});
+
+app.get('/qr/:id.png', async (req, res) => {
+  // Nur für gültige Tickets; die Ticket-ID ist selbst das Geheimnis (96 Bit Zufall).
+  const id = req.params.id;
+  if (!/^[A-Za-z0-9_-]{16}$/.test(id)) return res.sendStatus(404);
+  const t = require('./src/db').db.prepare(`SELECT status FROM tickets WHERE id = ?`).get(id);
+  if (!t || t.status !== 'valid') return res.sendStatus(404);
+  res.type('png').setHeader('Cache-Control', 'private, max-age=86400');
+  res.send(await mailer.qrPng(id));
+});
+
+// ---------- Testzahlung ----------
+
+if (config.paymentProviders.includes('mock')) {
+  app.get('/pay/mock/:id', (req, res) => {
+    const o = store.getOrder(req.params.id);
+    if (!o) return res.status(404).send('Bestellung nicht gefunden');
+    if (o.status === 'paid') return res.redirect(`/bestellung/${o.id}`);
+    const lines = o.tickets.reduce((m, t) => { m[t.type] = (m[t.type] || 0) + 1; return m; }, {});
+    res.send(`<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+      <title>Testzahlung</title><link rel="stylesheet" href="/styles.css"></head>
+      <body class="plain"><main class="narrow card">
+      <p class="badge warn">TESTMODUS · kein echtes Geld</p>
+      <h1>Testzahlung</h1>
+      <p>${escapeHtml(o.name)} · ${escapeHtml(o.email)}<br>${dateLong(o.event.date)}</p>
+      <ul>${Object.entries(lines).map(([t, n]) => `<li>${n} × ${escapeHtml(typeLabel(t))}</li>`).join('')}</ul>
+      <p class="total">Summe: ${euro(o.total_cents)}</p>
+      ${o.status !== 'pending' ? `<p class="error">Diese Bestellung ist ${o.status === 'expired' ? 'abgelaufen' : 'storniert'}.</p>` : ''}
+      <form method="post" action="/pay/mock/${o.id}/confirm"><button class="btn primary" ${o.status === 'cancelled' ? 'disabled' : ''}>Zahlung erfolgreich simulieren</button></form>
+      <form method="post" action="/pay/mock/${o.id}/cancel"><button class="btn ghost">Zahlung abbrechen</button></form>
+      </main></body></html>`);
+  });
+  app.post('/pay/mock/:id/confirm', async (req, res, next) => {
+    try { const o = await fulfil(req.params.id, { providerRef: `mock-${Date.now()}` }); res.redirect(303, `/bestellung/${o.id}`); }
+    catch (err) { next(err); }
+  });
+  app.post('/pay/mock/:id/cancel', (req, res) => {
+    store.cancelPending(req.params.id);
+    res.redirect(303, '/?abgebrochen=1');
+  });
+}
+
+// ---------- Einlass-Scanner ----------
+
+app.get('/api/scan/events', requireRole('scan', 'admin'), (req, res) => {
+  const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Berlin' });
+  const evs = store.allEvents().filter((e) => e.date >= today).slice(0, 4);
+  res.json({ today, events: evs.map((e) => ({ id: e.id, date: e.date, label: dateLong(e.date) })) });
+});
+app.get('/api/scan/stats/:eventId', requireRole('scan', 'admin'), (req, res) => {
+  const s = store.eventStats(req.params.eventId);
+  if (!s) return res.status(404).json({ error: 'Termin nicht gefunden' });
+  res.json({ sold: s.sold, checkedIn: s.checkedIn, doorSales: s.doorSales, remaining: s.remaining, capacity: s.capacity });
+});
+app.post('/api/scan', requireRole('scan', 'admin'), (req, res) => {
+  res.json(store.checkIn(req.body.code, req.body.eventId));
+});
+app.post('/api/scan/undo', requireRole('scan', 'admin'), (req, res) => {
+  store.undoCheckIn(req.body.ticketId);
+  res.json({ ok: true });
+});
+app.post('/api/scan/door', requireRole('scan', 'admin'), (req, res, next) => {
+  try { res.json({ doorSales: store.adjustDoorSales(req.body.eventId, Number(req.body.delta)) }); }
+  catch (err) { next(err); }
+});
+
+// ---------- Admin ----------
+
+app.get('/api/admin/overview', requireRole('admin'), (req, res) => {
+  res.json({
+    events: store.allEvents().map((e) => {
+      const s = store.eventStats(e.id);
+      return { id: e.id, label: dateLong(e.date), cancelled: !!e.cancelled, sold: s.sold, doorSales: s.doorSales,
+        remaining: s.remaining, revenue: s.revenueCents, checkedIn: s.checkedIn, byType: s.byType };
+    }),
+    payments: config.paymentProviders, smtp: !!config.smtp,
+  });
+});
+app.get('/api/admin/orders/:eventId.csv', requireRole('admin'), (req, res) => {
+  const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const rows = store.listOrders(req.params.eventId).filter((o) => o.status === 'paid');
+  const csv = ['Bestellung;Name;E-Mail;Tickets;Eingecheckt;Summe;Zahlart;Datum;Notiz']
+    .concat(rows.map((o) => [o.id.slice(0, 8), o.name, o.email, o.qty, o.checked_in, (o.total_cents / 100).toFixed(2).replace('.', ','), o.provider, o.created_at, o.note].map(q).join(';')))
+    .join('\r\n');
+  res.type('text/csv; charset=utf-8').attachment(`gaesteliste-${req.params.eventId}.csv`).send('﻿' + csv);
+});
+app.get('/api/admin/orders/:eventId', requireRole('admin'), (req, res) => {
+  res.json(store.listOrders(req.params.eventId).map((o) => ({
+    id: o.id, name: o.name, email: o.email, status: o.status, qty: o.qty, checkedIn: o.checked_in,
+    total: o.total_cents, provider: o.provider, createdAt: o.created_at, emailSent: !!o.email_sent_at, note: o.note,
+  })));
+});
+app.post('/api/admin/resend/:orderId', requireRole('admin'), async (req, res, next) => {
+  try {
+    const o = store.getOrder(req.params.orderId);
+    if (!o || o.status !== 'paid') throw new store.UserError('Nur bezahlte Bestellungen.');
+    if (!o.email) throw new store.UserError('Keine E-Mail-Adresse hinterlegt.');
+    await mailer.sendTickets(o); store.markEmailSent(o.id);
+    res.json({ ok: true });
+  } catch (err) { next(err); }
+});
+app.post('/api/admin/guest', requireRole('admin'), async (req, res, next) => {
+  try {
+    const o = store.createGuestTickets(req.body);
+    if (o.email) { await mailer.sendTickets(o); store.markEmailSent(o.id); }
+    res.json({ ok: true, orderId: o.id });
+  } catch (err) { next(err); }
+});
+
+// ---------- Seiten ----------
+
+app.get('/bestellung/:id', (req, res) => res.sendFile(pub('order.html')));
+app.get('/scan', (req, res) => res.sendFile(pub('scan.html')));
+app.get('/admin', (req, res) => res.sendFile(pub('admin.html')));
+for (const p of ['impressum', 'datenschutz', 'agb']) app.get(`/${p}`, (req, res) => res.sendFile(pub(`${p}.html`)));
+app.use(express.static(path.join(__dirname, 'public'), { extensions: ['html'], maxAge: config.isProduction ? '1h' : 0 }));
+
+app.use((req, res) => res.status(404).sendFile(pub('404.html')));
+
+app.use((err, req, res, _next) => {
+  const status = err.status || 500;
+  if (status >= 500) console.error(err);
+  const message = status < 500 ? err.message : 'Da ist etwas schiefgelaufen. Bitte versuch es nochmal.';
+  if (req.path.startsWith('/api/')) return res.status(status).json({ error: message });
+  res.status(status).send(`<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/styles.css"><body class="plain"><main class="narrow card"><h1>Hoppla</h1><p>${escapeHtml(message)}</p><a class="btn" href="/">Zur Startseite</a></main></body>`);
+});
+
+// Abgelaufene Reservierungen regelmäßig freigeben
+setInterval(() => { try { store.expireStale(); } catch (e) { console.error(e); } }, 60 * 1000).unref();
+
+if (require.main === module) {
+  if (config.isProduction && (!process.env.ADMIN_PASSWORD || !process.env.SCAN_PIN || !process.env.SESSION_SECRET)) {
+    console.error('ADMIN_PASSWORD, SCAN_PIN und SESSION_SECRET müssen in Produktion gesetzt sein (siehe .env.example).');
+    process.exit(1);
+  }
+  app.listen(config.port, () => {
+    console.log(`Jokes & Tonic Tickets läuft auf ${config.baseUrl}`);
+    console.log(`Zahlung: ${config.paymentProviders.join(', ')} · Mail: ${config.smtp ? 'SMTP' : 'nur Datei (data/outbox)'}`);
+    if (!config.isProduction) console.log(`Dev-Zugänge: Admin-Passwort "${config.secrets.adminPassword}", Scanner-PIN "${config.secrets.scanPin}"`);
+  });
+}
+
+module.exports = app;

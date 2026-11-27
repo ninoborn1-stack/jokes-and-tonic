@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex">
+  <meta name="theme-color" content="#07040d">
+  <title>Einlass · Jokes &amp; Tonic</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+  <style>
+    body { min-height: 100dvh; }
+    .scan-top { display: flex; gap: 8px; align-items: center; justify-content: space-between; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+    .scan-top select { background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 8px; font: inherit; max-width: 60vw; }
+    .stats { display: grid; grid-template-columns: repeat(3, 1fr); text-align: center; padding: 10px 12px; gap: 8px; }
+    .stats div { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 8px 4px; }
+    .stats b { display: block; font-family: 'Bebas Neue'; font-size: 1.9rem; line-height: 1; }
+    .stats span { font-size: .72rem; color: var(--muted); text-transform: uppercase; letter-spacing: .08em; }
+    .cam { position: relative; margin: 0 12px; border-radius: 18px; overflow: hidden; background: #000; aspect-ratio: 1; max-height: 55dvh; }
+    .cam video { width: 100%; height: 100%; object-fit: cover; }
+    .cam .frame { position: absolute; inset: 18%; border: 3px solid rgba(232, 60, 245, .9); border-radius: 18px; box-shadow: 0 0 0 999px rgba(0, 0, 0, .35), 0 0 24px rgba(232, 60, 245, .6); pointer-events: none; }
+    .cam .hint { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; padding: 20px; color: var(--muted); }
+    .controls { padding: 12px; display: grid; gap: 10px; }
+    .manual { display: flex; gap: 8px; }
+    .manual input { flex: 1; padding: 12px; border-radius: 12px; border: 1px solid var(--line); background: #0e0718; color: var(--text); font: inherit; }
+    .door { display: flex; align-items: center; justify-content: space-between; gap: 8px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; }
+    .door .btn { width: 52px; height: 44px; padding: 0; font-size: 1.4rem; }
+    .result { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; text-align: center; padding: 24px; }
+    .result[hidden] { display: none; }
+    .result.ok { background: #059669; }
+    .result.used { background: #b91c1c; }
+    .result.invalid { background: #7f1d1d; }
+    .result.wrong_event { background: #b45309; }
+    .result h1 { font-size: clamp(3rem, 16vw, 6rem); margin: 0; color: #fff; }
+    .result p { font-size: 1.2rem; margin: 6px 0; color: #fff; }
+    .result .big-type { font-size: 1.5rem; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; }
+    .result .alert { background: #fff; color: #7c2d12; border-radius: 12px; padding: 10px 16px; font-weight: 800; margin: 12px 0; display: inline-block; }
+    .result .btns { display: flex; gap: 10px; justify-content: center; margin-top: 22px; flex-wrap: wrap; }
+    .result .btn { background: rgba(0, 0, 0, .25); border-color: rgba(255, 255, 255, .5); color: #fff; }
+    .login { max-width: 360px; margin: 18vh auto 0; padding: 0 16px; text-align: center; }
+    .login input { width: 100%; text-align: center; font-size: 1.6rem; letter-spacing: .3em; padding: 14px; border-radius: 14px; border: 1px solid var(--line); background: #0e0718; color: var(--text); margin: 16px 0; }
+  </style>
+</head>
+<body>
+  <div id="login" class="login" hidden>
+    <h1 class="neon" style="font-size:2.4rem">Einlass</h1>
+    <form id="login-form">
+      <input id="pin" type="password" inputmode="numeric" autocomplete="current-password" placeholder="PIN" aria-label="PIN">
+      <button class="btn primary block">Anmelden</button>
+      <p class="error" id="login-err"></p>
+    </form>
+  </div>
+
+  <div id="app" hidden>
+    <div class="scan-top">
+      <strong class="brand" style="font-size:1.3rem">Einlass</strong>
+      <select id="event" aria-label="Termin"></select>
+    </div>
+    <div class="stats">
+      <div><b id="s-in">0</b><span>drin</span></div>
+      <div><b id="s-sold">0</b><span>online</span></div>
+      <div><b id="s-free">0</b><span>frei</span></div>
+    </div>
+    <div class="cam">
+      <video id="video" playsinline muted></video>
+      <div class="frame"></div>
+      <div class="hint" id="cam-hint"><div><p>Kamera ist aus.</p><button class="btn primary" id="start-cam" type="button">Kamera starten</button></div></div>
+    </div>
+    <div class="controls">
+      <form class="manual" id="manual">
+        <input id="code" placeholder="Code manuell eingeben" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <button class="btn small">Prüfen</button>
+      </form>
+      <div class="door">
+        <div><strong>Abendkasse</strong><div class="muted" style="font-size:.85rem"><span id="s-door">0</span> verkauft</div></div>
+        <div style="display:flex;gap:8px"><button class="btn" id="door-minus" type="button" aria-label="Abendkasse minus eins">–</button><button class="btn primary" id="door-plus" type="button" aria-label="Abendkasse plus eins">+</button></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="result" class="result" hidden role="alert"></div>
+
+  <script src="/vendor/jsQR.js" defer></script>
+  <script src="/scan.js" defer></script>
+</body>
+</html>
