@@ -40,4 +40,12 @@ fs.writeFileSync(path.join(out, 'demo-events.json'), JSON.stringify({
   events,
 }, null, 2));
 fs.writeFileSync(path.join(out, '.nojekyll'), '');
+
+// Versionsnummer an CSS/JS hängen, damit Browser nach einem Update nicht die alte Datei aus dem Cache nehmen
+const version = (process.env.GITHUB_SHA || Date.now().toString(36)).slice(0, 8);
+for (const name of fs.readdirSync(out).filter((n) => n.endsWith('.html'))) {
+  const file = path.join(out, name);
+  const html = fs.readFileSync(file, 'utf8').replace(/(href|src)="(styles\.css|app\.js)"/g, `$1="$2?v=${version}"`);
+  fs.writeFileSync(file, html);
+}
 console.log(`Vorschau gebaut: ${out}`);
