@@ -10,13 +10,13 @@
   <meta property="og:image" content="/img/bar-buehne.jpg">
   <meta name="theme-color" content="#07040d">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="preload" href="fonts/monoton-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="img/logos/jokes-tonic.webp" as="image">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
   <header class="topbar">
     <div class="wrap">
-      <a class="brand" href="./">Jokes <span>&amp;</span> Tonic</a>
+      <a class="brand" href="./"><img src="img/logos/jokes-tonic-small.webp" alt="Jokes &amp; Tonic – Startseite" width="420" height="169"></a>
       <a class="btn primary small" href="#tickets">Tickets</a>
     </div>
   </header>
@@ -27,8 +27,7 @@
       <div class="wrap hero-grid">
         <div class="hero-text">
           <p class="hero-pre">Stand-up-Comedy in der KamPBar</p>
-          <h1 class="hero-title neon">Jokes<br><span class="amp">&amp;</span>Tonic</h1>
-          <p class="hero-sub">Paderborn unfiltered</p>
+          <h1 class="hero-logo"><img src="img/logos/jokes-tonic.webp" alt="Jokes &amp; Tonic – Paderborn unfiltered" width="1200" height="484" fetchpriority="high"></h1>
           <p class="hero-lead">Jeden ersten Donnerstag mit der Berliner Stand-up-Comedienne Helene von Troja, coolen Profis und Newcomern aus ganz Deutschland. Lasst uns gemeinsam einen mega lustigen Abend haben.</p>
           <a class="hero-link" href="#tickets">Alle Termine &amp; Tickets ↓</a>
         </div>
@@ -124,7 +123,7 @@
     <section id="location" class="section-alt">
       <div class="wrap">
         <div class="sec-head">
-          <h2>Die KamPBar</h2>
+          <h2 class="logo-h"><img src="img/logos/kampbar.webp" alt="Die KamPBar" width="700" height="212" loading="lazy"></h2>
           <p class="muted">Drinks, Kunst an den Wänden und eine kleine Bühne mitten in der Paderborner Innenstadt. Komm früh, hol dir was an der Bar und such dir einen guten Platz.</p>
         </div>
         <div class="gallery">
@@ -152,8 +151,15 @@
   </main>
 
   <footer>
+    <div class="wrap foot-logos">
+      <img src="img/logos/jokes-tonic-small.webp" alt="Jokes &amp; Tonic" width="420" height="169" loading="lazy">
+      <span class="x" aria-hidden="true">×</span>
+      <img src="img/logos/kampbar.webp" alt="KamPBar" width="700" height="212" loading="lazy">
+      <span class="x" aria-hidden="true">×</span>
+      <img class="pb" src="img/logos/pb.webp" alt="Paderborn" width="300" height="241" loading="lazy">
+    </div>
     <div class="wrap">
-      <span>Jokes &amp; Tonic · eine Show von Helene von Troja</span>
+      <span>Jokes &amp; Tonic · eine Show von Helene von Troja · Kamp 25, Paderborn</span>
       <nav><a href="impressum.html">Impressum</a><a href="datenschutz.html">Datenschutz</a><a href="agb.html">AGB</a></nav>
     </div>
   </footer>

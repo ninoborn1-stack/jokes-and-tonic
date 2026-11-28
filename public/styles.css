@@ -48,8 +48,8 @@ h3 { font-size: 1.6rem; }
 /* ---------- Header ---------- */
 .topbar { position: sticky; top: 0; z-index: 20; background: var(--bg); border-bottom: 1px solid var(--line); }
 .topbar .wrap { display: flex; align-items: center; justify-content: space-between; height: 56px; gap: 12px; }
-.brand { font-family: 'Bebas Neue', sans-serif; font-size: 1.5rem; color: var(--text); text-decoration: none; letter-spacing: .04em; }
-.brand span { color: var(--neon); }
+.brand { display: block; line-height: 0; }
+.brand img { height: 44px; width: auto; }
 
 /* ---------- Buttons ---------- */
 .btn {
@@ -71,13 +71,9 @@ h3 { font-size: 1.6rem; }
 .hero-bg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 60%; opacity: .38; z-index: -2; }
 .hero::after { content: ''; position: absolute; inset: 0; z-index: -1; background: linear-gradient(90deg, rgba(10, 10, 12, .85) 0%, rgba(10, 10, 12, .45) 55%, rgba(10, 10, 12, .3) 100%); }
 .hero-grid { display: grid; grid-template-columns: 1fr clamp(360px, 27vw, 460px); gap: clamp(32px, 5vw, 72px); align-items: center; min-height: 560px; height: calc(100svh - 57px - 64px); padding: clamp(20px, 4vh, 48px) 0; }
-.hero-title .amp {
-  display: inline-block; margin: 0 .08em 0 -.02em; font-family: 'Bebas Neue', Impact, sans-serif; font-size: 1.12em; line-height: .8;
-  color: var(--neon); vertical-align: -.04em; transform: rotate(-8deg);
-  text-shadow: 0 0 6px rgba(217, 70, 239, .9), 0 0 22px rgba(217, 70, 239, .6), 0 0 48px rgba(217, 70, 239, .35);
-}
 .hero-pre { margin: 0 0 14px; font-weight: 600; color: var(--neon-soft); }
-.hero-title { font-size: clamp(3.2rem, min(8.5vw, 15vh), 9.5rem); line-height: 1; margin: 0; }
+.hero-logo { margin: 0 0 clamp(14px, 3vh, 32px) -2%; line-height: 0; }
+.hero-logo img { width: min(100%, 860px, 92vh); height: auto; transform: rotate(-3deg); filter: drop-shadow(0 18px 40px rgba(0, 0, 0, .6)); }
 .hero-sub { font-family: 'Bebas Neue', sans-serif; font-size: clamp(1.6rem, min(3.4vw, 4.6vh), 3rem); letter-spacing: .08em; color: var(--violet-2); margin: 12px 0 18px; }
 .hero-lead { font-size: clamp(1.05rem, 1.1vw, 1.3rem); color: #d6d2de; max-width: 56ch; margin: 0 0 22px; }
 .hero-link { color: var(--text); font-weight: 600; text-decoration: none; border-bottom: 2px solid var(--neon); padding-bottom: 2px; }
@@ -260,6 +256,12 @@ label.field input:focus { outline: 2px solid var(--neon); outline-offset: -1px; 
 .facts b { min-width: 70px; font-weight: 600; }
 .ig { display: inline-flex; gap: 8px; align-items: center; }
 
+.logo-h { line-height: 0; }
+.logo-h img { height: clamp(72px, 9vw, 140px); width: auto; }
+footer .wrap.foot-logos { display: flex; align-items: center; justify-content: center; flex-wrap: nowrap; gap: clamp(16px, 4vw, 56px); padding-bottom: 32px; margin-bottom: 28px; border-bottom: 1px solid var(--line); }
+.foot-logos img { height: clamp(44px, 6vw, 84px); width: auto; }
+.foot-logos .pb { height: clamp(36px, 4.6vw, 64px); }
+.foot-logos .x { font-size: 1.4rem; color: var(--muted); }
 .faq details { border-bottom: 1px solid var(--line); padding: 16px 0; }
 .faq summary { cursor: pointer; font-weight: 600; font-size: 1.05rem; list-style: none; display: flex; justify-content: space-between; gap: 12px; }
 .faq summary::-webkit-details-marker { display: none; }
@@ -272,7 +274,7 @@ label.field input:focus { outline: 2px solid var(--neon); outline-offset: -1px; 
   .faq summary { font-size: clamp(1.05rem, 1.15vw, 1.25rem); }
 }
 
-footer { border-top: 1px solid var(--line); padding: 32px 0 48px; color: var(--muted); font-size: .9rem; }
+footer { border-top: 1px solid var(--line); padding: 48px 0 48px; color: var(--muted); font-size: .9rem; }
 footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 16px; }
 footer nav { display: flex; gap: 18px; flex-wrap: wrap; }
 footer a { color: var(--muted); }
@@ -320,6 +322,10 @@ body.plain { min-height: 100vh; }
   .tg-main .dates { grid-template-columns: repeat(2, 1fr); }
 }
 @media (max-width: 480px) {
+  footer .wrap.foot-logos { flex-wrap: wrap; gap: 18px 22px; }
+  .foot-logos .x { display: none; }
+  .foot-logos img { height: 40px; }
+  .foot-logos .pb { height: 32px; }
   .card { padding: 18px; }
     .hero-lead { margin-bottom: 18px; font-size: 1rem; }
   .hero-grid { padding-top: 28px; gap: 24px; }

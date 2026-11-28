@@ -78,7 +78,7 @@ Es braucht einen Node-Hoster mit **dauerhaftem Speicher** für die Datenbank (`d
 3. **Nachweis für Ermäßigung:** Welche Nachweise gelten, und was passiert ohne Nachweis? Das steht in den AGB unter Punkt 5.
 4. **AGB-Punkte:** Mindestalter? Foto- und Videoaufnahmen erlaubt?
 5. **PayPal- und Stripe-Zugänge.** Die Schnittstelle steht schon in `src/payments.js`.
-6. **Weitere Fotos sowie Logos** (Jokes & Tonic, KamPBar, PB) als Dateien.
+6. **Weitere Fotos.** Die Logos (Jokes & Tonic, KamPBar, PB) sind eingebaut, Originale in `_logos-original/`.
 
 **Technik**
 
