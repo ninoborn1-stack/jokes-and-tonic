@@ -18,15 +18,15 @@ for (const name of fs.readdirSync(src)) {
 
 // Beispielbelegung, damit die Vorschau lebendig aussieht
 const sold = [19, 8, 3, 0, 0, 0];
-const earlySold = [15, 8, 3, 0, 0, 0];
+const typeSold = { early: [15, 8, 3, 0, 0, 0], reduced: [4, 0, 0, 0, 0, 0] };
 const events = config.events.slice(0, 6).map((ev, i) => {
   const remaining = config.event.capacity - sold[i];
   return {
     id: ev.id, date: ev.date, doors: ev.doors, start: ev.start, cancelled: false, salesOpen: true,
     remaining, capacity: config.event.capacity, soldOut: remaining === 0,
     types: config.ticketTypes.map((t) => ({
-      id: t.id, label: t.label, price: t.price, note: t.note,
-      remaining: t.limitPerEvent ? Math.min(remaining, t.limitPerEvent - earlySold[i]) : remaining,
+      id: t.id, label: t.label, price: t.price, note: t.note, limit: t.limitPerEvent || null,
+      remaining: t.limitPerEvent ? Math.min(remaining, t.limitPerEvent - (typeSold[t.id]?.[i] || 0)) : remaining,
     })),
   };
 });

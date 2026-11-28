@@ -94,6 +94,14 @@ test('Early Bird ist auf 15 begrenzt', () => {
   assert.equal(pub.remaining, 45);
 });
 
+test('Ermäßigt ist auf 15 begrenzt', () => {
+  const ev = '2027-05-06';
+  store.markPaid(store.createOrder({ ...buyer, eventId: ev, items: { reduced: 10 } }).id);
+  assert.throws(() => store.createOrder({ ...buyer, eventId: ev, items: { reduced: 6 } }), /Ermäßigt: nur noch 5 verfügbar/);
+  store.createOrder({ ...buyer, eventId: ev, items: { reduced: 5, early: 2 } });
+  assert.equal(store.publicEvent(store.getEvent(ev)).types.find((t) => t.id === 'reduced').remaining, 0);
+});
+
 test('Kapazität: nie mehr als 60, Reservierungen verfallen', () => {
   const ev3 = '2027-03-04';
   for (let i = 0; i < 5; i++) store.markPaid(store.createOrder({ ...buyer, eventId: ev3, items: { normal: 10 } }).id);

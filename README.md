@@ -20,7 +20,7 @@ Weitere Details:
 - **60 Plätze pro Abend.** Online, Gästeliste und Abendkasse (Zähler im Scanner) zählen zusammen. Überverkauf ist ausgeschlossen.
 - **Reservierung:** Während der Zahlung sind die Plätze 15 Minuten reserviert, danach werden sie wieder frei.
 - **Early Bird:** Maximal 15 pro Abend, danach automatisch vergriffen.
-- **Ermäßigt:** Der Scanner zeigt beim Einlass „Nachweis prüfen!“.
+- **Ermäßigt:** Ebenfalls maximal 15 pro Abend. Der Scanner zeigt beim Einlass „Nachweis prüfen!“.
 - **Tickets** sind nicht personalisiert, jeder QR-Code gilt genau einmal. Ein Fehlscan lässt sich im Scanner rückgängig machen.
 - **Mail:** Pro Ticket ein QR-Code, eingebettet und als PNG-Anhang. Ohne Mail-Zugang landen die Mails als `.eml` in `data/outbox/`.
 
@@ -74,7 +74,7 @@ Es braucht einen Node-Hoster mit **dauerhaftem Speicher** für die Datenbank (`d
 **Von Helene zu entscheiden**
 
 1. **Umsatzsteuer:** Kleinunternehmerin ja/nein → `kleinunternehmer` in `src/config.js` setzen, Impressum und AGB anpassen.
-2. **Preisstaffel:** Eingebaut ist der Vorschlag Early Bird 16,99 € (15 Stück), Normal 19,99 €, Ermäßigt 16,99 €, Abendkasse 21,99 €.
+2. **Preisstaffel:** Eingebaut ist der Vorschlag Early Bird 16,99 € (15 Stück), Normal 19,99 €, Ermäßigt 16,99 € (15 Stück), Abendkasse 21,99 €.
 3. **Nachweis für Ermäßigung:** Welche Nachweise gelten, und was passiert ohne Nachweis? Das steht in den AGB unter Punkt 5.
 4. **AGB-Punkte:** Mindestalter? Foto- und Videoaufnahmen erlaubt?
 5. **PayPal- und Stripe-Zugänge.** Die Schnittstelle steht schon in `src/payments.js`.

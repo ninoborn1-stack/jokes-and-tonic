@@ -38,7 +38,7 @@ function availability(ev) {
   const types = config.ticketTypes.map((t) => {
     let left = remaining;
     if (t.limitPerEvent) left = Math.min(left, Math.max(0, t.limitPerEvent - occupied(ev.id, t.id)));
-    return { id: t.id, label: t.label, price: t.price, note: t.note, remaining: left };
+    return { id: t.id, label: t.label, price: t.price, note: t.note, limit: t.limitPerEvent || null, remaining: left };
   });
   return { remaining, capacity: config.event.capacity, soldOut: remaining === 0, types };
 }

@@ -45,9 +45,9 @@ module.exports = {
 
   // ⚠ Preisstaffel noch nicht final (Vorschlag an Helene). Preise in Cent.
   ticketTypes: [
-    { id: 'early', label: 'Early Bird', price: 1699, limitPerEvent: 15, note: 'Nur für die ersten 15 Tickets pro Abend' },
+    { id: 'early', label: 'Early Bird', price: 1699, limitPerEvent: 15, note: 'Max. 15 pro Abend' },
     { id: 'normal', label: 'Normal', price: 1999, note: null },
-    { id: 'reduced', label: 'Ermäßigt', price: 1699, note: 'Studierende, Schüler:innen, Azubis – Nachweis am Einlass zeigen' },
+    { id: 'reduced', label: 'Ermäßigt', price: 1699, limitPerEvent: 15, note: 'Studierende, Schüler:innen, Azubis · Nachweis am Einlass' },
   ],
   boxOfficePrice: 2199, // Abendkasse, nur zur Info auf der Seite
   maxTicketsPerOrder: 10,

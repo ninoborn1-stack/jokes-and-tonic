@@ -135,8 +135,9 @@
       const row = document.createElement('div');
       const out = t.remaining === 0;
       row.className = 'type-row' + (out || !open ? ' disabled' : '');
-      const note = out ? `<span class="tag">${t.id === 'early' ? 'Early Bird vergriffen' : 'vergriffen'}</span>`
-        : t.id === 'early' ? `Nur die ersten 15 Tickets · <span class="tag">noch ${t.remaining}</span>` : (t.note || '');
+      const note = out ? `<span class="tag">${t.label} vergriffen</span>`
+        : [t.id === 'early' ? '' : t.note, t.limit ? `Max. ${t.limit} pro Abend · <span class="tag">noch ${t.remaining}</span>` : '']
+          .filter(Boolean).join(' · ');
       row.innerHTML = `<div><span class="type-name"></span><span class="type-price">${euro(t.price)}</span><div class="type-note">${note}</div></div>
         <div class="stepper"><button type="button" aria-label="weniger">–</button><output aria-live="polite">${n}</output><button type="button" aria-label="mehr">+</button></div>`;
       row.querySelector('.type-name').textContent = t.label;
