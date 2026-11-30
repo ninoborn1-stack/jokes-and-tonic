@@ -29,8 +29,12 @@ const EV = '2027-01-07';
 const post = (url, body, headers = {}) => fetch(base + url, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body), redirect: 'manual' });
 const buyer = { eventId: EV, name: 'Test Person', email: 'test@example.com', provider: 'mock', acceptTerms: true };
 
-test('erste Termine sind die ersten Donnerstage 2027', () => {
-  assert.deepEqual(config.events.slice(0, 4).map((e) => e.date), ['2027-01-07', '2027-02-04', '2027-03-04', '2027-04-01']);
+test('Termine 2027: sechs Donnerstage, je 60 Plätze', () => {
+  assert.deepEqual(config.events.map((e) => e.date), ['2027-01-07', '2027-02-11', '2027-03-04', '2027-04-01', '2027-05-13', '2027-06-03']);
+  for (const e of config.events) {
+    assert.equal(new Date(`${e.date}T12:00:00Z`).getUTCDay(), 4, `${e.date} ist ein Donnerstag`);
+    assert.equal(e.doors, '18:30'); assert.equal(e.start, '19:30');
+  }
   const ev = store.getEvent(EV);
   assert.equal(ev.start_utc, '2027-01-07T18:30:00.000Z'); // 19:30 MEZ
   assert.equal(store.getEvent('2027-06-03').start_utc, '2027-06-03T17:30:00.000Z'); // 19:30 MESZ
@@ -58,7 +62,7 @@ test('Kauf: Checkout → Testzahlung → Tickets + Mail', async () => {
   o = await (await fetch(`${base}/api/order/${orderId}`)).json();
   assert.equal(o.status, 'paid');
   assert.equal(o.tickets.length, 3);
-  assert.equal(o.total, 2 * 1999 + 1699);
+  assert.equal(o.total, 2 * 2300 + 1999);
   assert.ok(o.emailSent);
   const outbox = fs.readdirSync(path.join(tmp, 'outbox'));
   assert.equal(outbox.length, 1);
@@ -84,7 +88,7 @@ test('Validierung: AGB, E-Mail, Menge', async () => {
 });
 
 test('Early Bird ist auf 15 begrenzt', () => {
-  const ev2 = '2027-02-04';
+  const ev2 = '2027-02-11';
   const a = store.createOrder({ ...buyer, eventId: ev2, items: { early: 10 } });
   store.markPaid(a.id);
   store.createOrder({ ...buyer, eventId: ev2, items: { early: 5 } }); // reserviert, nicht bezahlt
@@ -95,7 +99,7 @@ test('Early Bird ist auf 15 begrenzt', () => {
 });
 
 test('Ermäßigt ist auf 15 begrenzt', () => {
-  const ev = '2027-05-06';
+  const ev = '2027-05-13';
   store.markPaid(store.createOrder({ ...buyer, eventId: ev, items: { reduced: 10 } }).id);
   assert.throws(() => store.createOrder({ ...buyer, eventId: ev, items: { reduced: 6 } }), /Ermäßigt: nur noch 5 verfügbar/);
   store.createOrder({ ...buyer, eventId: ev, items: { reduced: 5, early: 2 } });
@@ -152,7 +156,7 @@ test('Scanner: Login nötig, Einlass einmalig, falscher Tag, Undo', async () => 
   await post('/api/scan/undo', { ticketId: o.tickets[0].id }, { Cookie: cookie });
   assert.equal((await scan(code)).result, 'ok');
 
-  assert.equal((await scan(code, '2027-02-04')).result, 'wrong_event');
+  assert.equal((await scan(code, '2027-02-11')).result, 'wrong_event');
   assert.equal((await scan('JT1:AAAAAAAAAAAAAAAA')).result, 'invalid');
   assert.equal((await scan('irgendwas')).result, 'invalid');
 
@@ -182,13 +186,115 @@ test('Login-Bremse nach 5 Fehlversuchen', async () => {
   assert.equal((await post('/api/login/admin', { secret: 'adminpw' })).status, 429);
 });
 
-test('Belege: Steuernummer und USt-Platzhalter', () => {
-  const { taxNote, organizerLine } = require('../src/format');
-  const config = require('../src/config');
+test('Preise aus der Config: Early Bird 16,99, Ermäßigt 19,99, Normal 23,00, Abendkasse 23 (Info)', async () => {
+  const d = await (await fetch(`${base}/api/events`)).json();
+  const price = Object.fromEntries(d.events[0].types.map((t) => [t.id, t.price]));
+  assert.deepEqual(price, { early: 1699, reduced: 1999, normal: 2300 });
+  assert.equal(d.boxOffice.price, 2300);
+  assert.equal(d.boxOffice.final, false);
+  assert.equal(d.discount.percent, 20);
+  assert.equal(d.events.length, 6);
+});
+
+test('Kontingente gelten pro Termin', () => {
+  const a = '2027-06-03';
+  for (const items of [{ early: 10 }, { early: 5, reduced: 5 }, { reduced: 10 }]) store.markPaid(store.createOrder({ ...buyer, eventId: a, items }).id);
+  const pa = store.publicEvent(store.getEvent(a));
+  assert.equal(pa.types.find((t) => t.id === 'early').remaining, 0);
+  assert.equal(pa.types.find((t) => t.id === 'reduced').remaining, 0);
+  assert.equal(pa.remaining, 30);
+  // anderer Termin bleibt unberührt: dort ist noch kein Early Bird verkauft
+  assert.equal(store.publicEvent(store.getEvent(EV)).types.find((t) => t.id === 'early').remaining, 15);
+});
+
+test('USt: inkl. 7 % aus dem Bruttobetrag', () => {
+  const { taxNote, vatCents, organizerLine } = require('../src/format');
+  assert.equal(config.kleinunternehmer, false);
+  assert.equal(config.vatRate, 7);
   assert.match(organizerLine(), /Steuernummer 31\/564\/03441/);
-  const before = config.kleinunternehmer;
-  config.kleinunternehmer = null; assert.match(taxNote(1999), /PLATZHALTER Umsatzsteuer/);
-  config.kleinunternehmer = true; assert.match(taxNote(1999), /§ 19 UStG/);
-  config.kleinunternehmer = false; assert.match(taxNote(10700), /7 % USt\. enthalten \(7,00/);
-  config.kleinunternehmer = before;
+  assert.equal(vatCents(10700), 700);
+  assert.equal(vatCents(2300), 150); // 23,00 € enthält 1,50 € USt.
+  assert.equal(vatCents(1699), 111);
+  assert.equal(taxNote(4600), 'Gesamtbetrag inkl. 7 % USt.: 3,01\u00a0€');
+  assert.doesNotMatch(taxNote(1999), /PLATZHALTER/);
+});
+
+test('Newsletter: Double-Opt-in → persönlicher 20 %-Code per Mail', async () => {
+  const before = fs.readdirSync(path.join(tmp, 'outbox')).length;
+  assert.equal((await post('/api/newsletter', { email: 'fan@example.com', consent: false })).status, 400);
+  const r = await post('/api/newsletter', { email: 'Fan@Example.com', consent: true });
+  assert.equal(r.status, 200);
+  assert.equal((await r.json()).demo, true);
+  const optin = fs.readdirSync(path.join(tmp, 'outbox')).filter((f) => f.includes('newsletter-optin'));
+  assert.equal(optin.length, 1);
+  const link = fs.readFileSync(path.join(tmp, 'outbox', optin[0]), 'utf8').match(/\/newsletter\/bestaetigt\/([A-Za-z0-9_-]+)/);
+  assert.ok(link, 'Bestätigungslink in der Mail');
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM discount_codes').get().n, 0, 'vor der Bestätigung noch kein Code');
+
+  const page = await (await fetch(`${base}/newsletter/bestaetigt/${link[1]}`)).text();
+  const code = db.prepare(`SELECT * FROM discount_codes WHERE email = 'fan@example.com'`).get();
+  assert.match(code.code, /^JT-[A-Z2-9]{6}$/);
+  assert.equal(code.percent, 20);
+  assert.ok(code.sent_at);
+  assert.match(page, new RegExp(code.code));
+  // nochmal klicken oder neu anmelden: kein zweiter Code
+  await fetch(`${base}/newsletter/bestaetigt/${link[1]}`);
+  const again = store.confirmSignup(store.createSignup('fan@example.com').token);
+  assert.equal(again.code.code, code.code);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM discount_codes').get().n, 1);
+  assert.equal(fs.readdirSync(path.join(tmp, 'outbox')).filter((f) => f.includes('rabattcode')).length, 1);
+  assert.ok(fs.readdirSync(path.join(tmp, 'outbox')).length > before);
+  assert.equal((await fetch(`${base}/newsletter/bestaetigt/gibtsnicht`)).status, 404);
+});
+
+test('Rabattcode: 20 % auf Normal/Ermäßigt, nicht mit Early Bird, einmal einlösbar', async () => {
+  const { code } = store.confirmSignup(store.createSignup('rabatt@example.com').token).code;
+  const ev = EV;
+  // Vorschau im Checkout
+  let r = await post('/api/discount/check', { code: code.toLowerCase(), items: { normal: 1, reduced: 1 } });
+  assert.equal(r.status, 200);
+  let d = await r.json();
+  assert.equal(d.discountCents, 460 + 400); // 20 % von 23,00 und 19,99
+  assert.equal(d.total, 2300 + 1999 - 860);
+  // nicht mit Early Bird kombinierbar
+  r = await post('/api/discount/check', { code, items: { normal: 1, early: 1 } });
+  assert.equal(r.status, 400);
+  assert.match((await r.json()).error, /Early-Bird/);
+  assert.throws(() => store.createOrder({ ...buyer, eventId: ev, items: { early: 1 }, discountCode: code }), /Early-Bird/);
+  // falscher Code
+  assert.equal((await post('/api/discount/check', { code: 'JT-XXXXXX', items: { normal: 1 } })).status, 400);
+
+  // Bestellung mit Code: Preise pro Ticket gespeichert, Code reserviert
+  const o = store.createOrder({ ...buyer, eventId: ev, items: { normal: 2 }, discountCode: ` ${code} ` });
+  assert.equal(o.total_cents, 2 * 1840);
+  assert.equal(o.discount_cents, 920);
+  assert.deepEqual(o.tickets.map((t) => t.price_cents), [1840, 1840]);
+  assert.throws(() => store.createOrder({ ...buyer, eventId: ev, items: { normal: 1 }, discountCode: code }), /offenen Bestellung/);
+  store.markPaid(o.id);
+  assert.ok(db.prepare('SELECT used_at FROM discount_codes WHERE code = ?').get(code).used_at);
+  assert.throws(() => store.createOrder({ ...buyer, eventId: ev, items: { normal: 1 }, discountCode: code }), /schon eingelöst/);
+
+  // abgelaufene Reservierung gibt den Code wieder frei
+  const c2 = store.confirmSignup(store.createSignup('rabatt2@example.com').token).code.code;
+  const p = store.createOrder({ ...buyer, eventId: ev, items: { reduced: 1 }, discountCode: c2 });
+  db.prepare(`UPDATE orders SET expires_at = '2000-01-01T00:00:00.000Z' WHERE id = ?`).run(p.id);
+  store.expireStale();
+  const p2 = store.createOrder({ ...buyer, eventId: ev, items: { reduced: 1 }, discountCode: c2 });
+  assert.equal(p2.total_cents, 1599);
+});
+
+test('Rabatt-Regeln sind in der Config änderbar', () => {
+  const dc = config.newsletterDiscount;
+  const saved = { ...dc };
+  try {
+    const code = store.confirmSignup(store.createSignup('regeln@example.com').token).code.code;
+    dc.maxTicketsPerCode = 1;
+    let p = store.priceOrder([{ type: 'normal', qty: 3 }], code);
+    assert.equal(p.discountCents, 460);
+    dc.maxTicketsPerCode = null; dc.combinableWithEarlyBird = true;
+    p = store.priceOrder([{ type: 'normal', qty: 1 }, { type: 'early', qty: 1 }], code);
+    assert.equal(p.discountCents, 460); // Early Bird selbst bleibt unrabattiert
+    dc.appliesTo = ['normal'];
+    assert.throws(() => store.priceOrder([{ type: 'reduced', qty: 1 }], code), /gilt nur für Normal/);
+  } finally { Object.assign(dc, saved); }
 });

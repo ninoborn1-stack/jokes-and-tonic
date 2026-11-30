@@ -49,7 +49,31 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_tickets_event ON tickets(event_id, status);
   CREATE INDEX IF NOT EXISTS idx_tickets_order ON tickets(order_id);
   CREATE INDEX IF NOT EXISTS idx_orders_event ON orders(event_id, status);
+
+  -- Newsletter-Anmeldungen: token kommt in den Bestätigungslink (keine E-Mail in der URL)
+  CREATE TABLE IF NOT EXISTS newsletter_signups (
+    token        TEXT PRIMARY KEY,
+    email        TEXT NOT NULL,
+    created_at   TEXT NOT NULL,
+    confirmed_at TEXT
+  );
+
+  -- Persönliche Rabattcodes, je einmal einlösbar
+  CREATE TABLE IF NOT EXISTS discount_codes (
+    code          TEXT PRIMARY KEY,
+    email         TEXT NOT NULL UNIQUE,
+    percent       INTEGER NOT NULL,
+    created_at    TEXT NOT NULL,
+    sent_at       TEXT,
+    used_order_id TEXT,
+    used_at       TEXT
+  );
 `);
+
+// Spalten, die nach dem ersten Start dazugekommen sind
+const orderCols = db.prepare('PRAGMA table_info(orders)').all().map((c) => c.name);
+if (!orderCols.includes('discount_code')) db.exec('ALTER TABLE orders ADD COLUMN discount_code TEXT');
+if (!orderCols.includes('discount_cents')) db.exec('ALTER TABLE orders ADD COLUMN discount_cents INTEGER NOT NULL DEFAULT 0');
 
 /** Wandelt Datum + Uhrzeit in Berliner Zeit in einen UTC-ISO-String um. */
 function berlinToUtcIso(date, time) {
@@ -73,6 +97,14 @@ function syncEvents() {
   for (const e of config.events) {
     upsert.run(e.id, e.date, e.doors, e.start, berlinToUtcIso(e.date, e.start),
       config.cancelledDates.includes(e.date) ? 1 : 0);
+  }
+  // Termine, die aus der Config entfernt wurden: ohne Tickets löschen, mit Tickets als ausgefallen markieren
+  const ids = new Set(config.events.map((e) => e.id));
+  for (const { id } of db.prepare('SELECT id FROM events').all()) {
+    if (ids.has(id)) continue;
+    const used = db.prepare('SELECT 1 FROM tickets WHERE event_id = ? LIMIT 1').get(id);
+    if (used) db.prepare('UPDATE events SET cancelled = 1 WHERE id = ?').run(id);
+    else db.prepare('DELETE FROM events WHERE id = ?').run(id);
   }
 }
 syncEvents();

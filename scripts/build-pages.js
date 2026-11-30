@@ -33,9 +33,11 @@ const events = config.events.slice(0, 6).map((ev, i) => {
 
 fs.writeFileSync(path.join(out, 'demo-events.json'), JSON.stringify({
   event: config.event,
-  boxOfficePrice: config.boxOfficePrice,
+  boxOffice: config.boxOffice,
   maxTicketsPerOrder: config.maxTicketsPerOrder,
   kleinunternehmer: config.kleinunternehmer,
+  vatRate: config.vatRate,
+  discount: (({ enabled, percent, appliesTo, combinableWithEarlyBird, maxTicketsPerCode }) => ({ enabled, percent, appliesTo, combinableWithEarlyBird, maxTicketsPerCode }))(config.newsletterDiscount),
   payments: [{ id: 'paypal', label: 'PayPal' }, { id: 'stripe', label: 'Kreditkarte, Apple Pay, Google Pay' }],
   events,
 }, null, 2));

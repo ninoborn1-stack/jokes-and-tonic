@@ -58,17 +58,53 @@ function upcomingEvents(limit = 6) {
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
-/**
- * Legt eine Bestellung mit Reservierung an. Prüfung + Anlegen passieren in einer Transaktion,
- * damit nie mehr als die Kapazität verkauft wird.
- */
-function createOrder({ eventId, items, name, email, provider }) {
-  name = String(name || '').trim().slice(0, 120);
-  email = String(email || '').trim().toLowerCase().slice(0, 200);
-  if (name.length < 2) throw new UserError('Bitte gib deinen Namen an.');
-  if (!EMAIL_RE.test(email)) throw new UserError('Bitte gib eine gültige E-Mail-Adresse an.');
-  if (!config.paymentProviders.includes(provider)) throw new UserError('Unbekannte Zahlungsart.');
+// ---------- Rabattcodes (Newsletter) ----------
 
+const DC = config.newsletterDiscount;
+const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // ohne 0/O und 1/I
+const normCode = (c) => String(c || '').trim().toUpperCase().replace(/\s+/g, '');
+
+function newCode() {
+  let rnd = '';
+  for (let i = 0; i < 6; i++) rnd += CODE_CHARS[crypto.randomInt(CODE_CHARS.length)];
+  return `${DC.codePrefix}-${rnd}`;
+}
+
+const listLabels = (ids) => ids.map((id) => typeById[id]?.label || id).join(' und ');
+
+/**
+ * Rechnet die Preise einer Ticketauswahl aus, optional mit Rabattcode.
+ * Liefert pro Ticket den Endpreis, damit Umsatz und Belege stimmen. Wirft UserError bei ungültigem Code.
+ */
+function priceOrder(wanted, codeRaw) {
+  const tickets = [];
+  for (const w of wanted) for (let i = 0; i < w.qty; i++) tickets.push({ type: w.type, price: typeById[w.type].price });
+  const subtotal = tickets.reduce((s, t) => s + t.price, 0);
+  const code = normCode(codeRaw);
+  if (!code) return { tickets, subtotal, discountCents: 0, total: subtotal, code: null, percent: 0 };
+
+  if (!DC.enabled) throw new UserError('Rabattcodes sind gerade nicht aktiv.');
+  const row = db.prepare('SELECT * FROM discount_codes WHERE code = ?').get(code);
+  if (!row) throw new UserError('Diesen Rabattcode gibt es nicht. Bitte prüf die Schreibweise.');
+  if (row.used_at) throw new UserError('Dieser Rabattcode wurde schon eingelöst.');
+  const busy = db.prepare(`SELECT 1 FROM orders WHERE discount_code = ? AND status = 'pending' AND expires_at > ?`).get(code, nowIso());
+  if (busy) throw new UserError(`Dieser Rabattcode steckt gerade in einer offenen Bestellung. Versuch es in ${config.reservationMinutes} Minuten noch einmal.`, 409);
+  if (!DC.combinableWithEarlyBird && wanted.some((w) => w.type === 'early')) {
+    throw new UserError('Der Rabattcode lässt sich nicht mit Early-Bird-Tickets kombinieren.');
+  }
+  let eligible = tickets.filter((t) => DC.appliesTo.includes(t.type)).sort((a, b) => b.price - a.price);
+  if (!eligible.length) throw new UserError(`Der Rabattcode gilt nur für ${listLabels(DC.appliesTo)}.`);
+  if (DC.maxTicketsPerCode) eligible = eligible.slice(0, DC.maxTicketsPerCode);
+  let discountCents = 0;
+  for (const t of eligible) {
+    const off = Math.round((t.price * row.percent) / 100);
+    t.price -= off;
+    discountCents += off;
+  }
+  return { tickets, subtotal, discountCents, total: subtotal - discountCents, code, percent: row.percent };
+}
+
+function parseItems(items) {
   const wanted = [];
   for (const [type, qtyRaw] of Object.entries(items || {})) {
     const qty = Number(qtyRaw);
@@ -76,6 +112,65 @@ function createOrder({ eventId, items, name, email, provider }) {
     if (!Number.isInteger(qty) || qty < 0) throw new UserError('Ungültige Anzahl.');
     if (qty > 0) wanted.push({ type, qty });
   }
+  return wanted;
+}
+
+/** Vorschau für das Codefeld im Checkout. */
+function checkDiscount(code, items) {
+  const wanted = parseItems(items);
+  if (!wanted.length) throw new UserError('Bitte wähle zuerst deine Tickets.');
+  const p = priceOrder(wanted, code);
+  if (!p.code) throw new UserError('Bitte gib einen Rabattcode ein.');
+  return { code: p.code, percent: p.percent, discountCents: p.discountCents, total: p.total };
+}
+
+/** Newsletter-Anmeldung vormerken. Der Token kommt in den Bestätigungslink. */
+function createSignup(email) {
+  email = String(email || '').trim().toLowerCase().slice(0, 200);
+  if (!EMAIL_RE.test(email)) throw new UserError('Bitte gib eine gültige E-Mail-Adresse an.');
+  const token = newId(24);
+  db.prepare('INSERT INTO newsletter_signups (token, email, created_at) VALUES (?, ?, ?)').run(token, email, nowIso());
+  return { token, email };
+}
+
+/**
+ * Bestätigte Anmeldung (nach dem Double-Opt-in): legt den persönlichen Code an.
+ * Pro E-Mail-Adresse gibt es genau einen Code, auch bei erneuter Anmeldung.
+ */
+function confirmSignup(token) {
+  return tx(() => {
+    const s = db.prepare('SELECT * FROM newsletter_signups WHERE token = ?').get(String(token || ''));
+    if (!s) return null;
+    if (!s.confirmed_at) db.prepare('UPDATE newsletter_signups SET confirmed_at = ? WHERE token = ?').run(nowIso(), s.token);
+    let row = db.prepare('SELECT * FROM discount_codes WHERE email = ?').get(s.email);
+    let created = false;
+    if (!row && DC.enabled) {
+      let code;
+      do { code = newCode(); } while (db.prepare('SELECT 1 FROM discount_codes WHERE code = ?').get(code));
+      db.prepare('INSERT INTO discount_codes (code, email, percent, created_at) VALUES (?, ?, ?, ?)').run(code, s.email, DC.percent, nowIso());
+      row = db.prepare('SELECT * FROM discount_codes WHERE code = ?').get(code);
+      created = true;
+    }
+    return { email: s.email, code: row || null, created };
+  });
+}
+
+function markCodeSent(code) {
+  db.prepare('UPDATE discount_codes SET sent_at = ? WHERE code = ?').run(nowIso(), code);
+}
+
+/**
+ * Legt eine Bestellung mit Reservierung an. Prüfung + Anlegen passieren in einer Transaktion,
+ * damit nie mehr als die Kapazität verkauft wird.
+ */
+function createOrder({ eventId, items, name, email, provider, discountCode }) {
+  name = String(name || '').trim().slice(0, 120);
+  email = String(email || '').trim().toLowerCase().slice(0, 200);
+  if (name.length < 2) throw new UserError('Bitte gib deinen Namen an.');
+  if (!EMAIL_RE.test(email)) throw new UserError('Bitte gib eine gültige E-Mail-Adresse an.');
+  if (!config.paymentProviders.includes(provider)) throw new UserError('Unbekannte Zahlungsart.');
+
+  const wanted = parseItems(items);
   const total = wanted.reduce((s, w) => s + w.qty, 0);
   if (total === 0) throw new UserError('Bitte wähle mindestens ein Ticket.');
   if (total > config.maxTicketsPerOrder) throw new UserError(`Maximal ${config.maxTicketsPerOrder} Tickets pro Bestellung.`);
@@ -95,15 +190,15 @@ function createOrder({ eventId, items, name, email, provider }) {
       }
     }
 
+    const pricing = priceOrder(wanted, discountCode);
     const id = newId(16);
     const created = nowIso();
     const expires = new Date(Date.now() + config.reservationMinutes * 60000).toISOString();
-    const totalCents = wanted.reduce((s, w) => s + w.qty * typeById[w.type].price, 0);
-    db.prepare(`INSERT INTO orders (id, event_id, name, email, status, total_cents, provider, created_at, expires_at)
-                VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?)`)
-      .run(id, ev.id, name, email, totalCents, provider, created, expires);
+    db.prepare(`INSERT INTO orders (id, event_id, name, email, status, total_cents, provider, created_at, expires_at, discount_code, discount_cents)
+                VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?)`)
+      .run(id, ev.id, name, email, pricing.total, provider, created, expires, pricing.code, pricing.discountCents);
     const ins = db.prepare(`INSERT INTO tickets (id, order_id, event_id, type, price_cents, status) VALUES (?, ?, ?, ?, ?, 'pending')`);
-    for (const w of wanted) for (let i = 0; i < w.qty; i++) ins.run(newId(12), id, ev.id, w.type, typeById[w.type].price);
+    for (const t of pricing.tickets) ins.run(newId(12), id, ev.id, t.type, t.price);
     return getOrder(id);
   });
 }
@@ -137,6 +232,14 @@ function markPaid(orderId, { providerRef } = {}) {
     }
     db.prepare(`UPDATE orders SET status = 'paid', paid_at = ?, provider_ref = COALESCE(?, provider_ref), note = ? WHERE id = ?`)
       .run(nowIso(), providerRef || null, note || null, orderId);
+    if (o.discount_code) {
+      const r = db.prepare('UPDATE discount_codes SET used_order_id = ?, used_at = ? WHERE code = ? AND used_at IS NULL')
+        .run(orderId, nowIso(), o.discount_code);
+      if (r.changes === 0) {
+        note = [note, `RABATTCODE ${o.discount_code} war bereits eingelöst. Bitte prüfen.`].filter(Boolean).join(' ');
+        db.prepare('UPDATE orders SET note = ? WHERE id = ?').run(note, orderId);
+      }
+    }
     db.prepare(`UPDATE tickets SET status = 'valid' WHERE order_id = ?`).run(orderId);
     return { order: getOrder(orderId), changed: true };
   });
@@ -242,5 +345,5 @@ function allEvents() {
 module.exports = {
   UserError, typeById, getEvent, publicEvent, upcomingEvents, createOrder, getOrder, markPaid,
   cancelPending, expireStale, markEmailSent, checkIn, undoCheckIn, eventStats, adjustDoorSales,
-  createGuestTickets, listOrders, allEvents,
+  createGuestTickets, listOrders, allEvents, priceOrder, checkDiscount, createSignup, confirmSignup, markCodeSent,
 };

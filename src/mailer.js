@@ -5,24 +5,24 @@ const QRCode = require('qrcode');
 const config = require('./config');
 const { euro, dateLong, typeLabel, escapeHtml, taxNote, organizerLine } = require('./format');
 
-// Ohne SMTP-Zugang (Entwicklung) werden Mails als .eml in data/outbox gespeichert statt verschickt.
+// Versand über Brevo (Transaktions-Mails). Ohne BREVO_API_KEY werden Mails als .eml in data/outbox gespeichert.
 const outbox = path.join(config.dataDir, 'outbox');
-const transport = config.smtp
-  ? nodemailer.createTransport(config.smtp)
-  : nodemailer.createTransport({ streamTransport: true, buffer: true, newline: 'unix' });
+const fileTransport = nodemailer.createTransport({ streamTransport: true, buffer: true, newline: 'unix' });
+const BREVO_API = 'https://api.brevo.com/v3';
 
 const qrPayload = (ticketId) => `JT1:${ticketId}`;
 const qrPng = (ticketId) => QRCode.toBuffer(qrPayload(ticketId), { errorCorrectionLevel: 'M', margin: 2, width: 480 });
 
-function ticketMailHtml(order) {
+function ticketMailHtml(order, { inline = true } = {}) {
+  const qrSrc = (id) => (inline ? `cid:qr-${id}` : `${config.baseUrl}/qr/${id}.png`);
   const ev = order.event;
   const orderUrl = `${config.baseUrl}/bestellung/${order.id}`;
   const rows = order.tickets.map((t, i) => `
     <tr><td style="padding:24px 0;border-top:1px dashed #5b3a8c;text-align:center">
       <div style="font-size:13px;color:#c4b5fd;letter-spacing:2px;text-transform:uppercase">Ticket ${i + 1} von ${order.tickets.length} · ${escapeHtml(typeLabel(t.type))}</div>
-      <img src="cid:qr-${t.id}" width="240" height="240" alt="QR-Code Ticket ${i + 1}" style="display:block;margin:12px auto;background:#fff;border-radius:12px">
+      <img src="${qrSrc(t.id)}" width="240" height="240" alt="QR-Code Ticket ${i + 1}" style="display:block;margin:12px auto;background:#fff;border-radius:12px">
       <div style="font-family:monospace;font-size:12px;color:#a78bfa">${t.id}</div>
-      ${t.type === 'reduced' ? '<div style="margin-top:8px;font-size:13px;color:#fbbf24">Ermäßigt: Bitte Nachweis am Einlass zeigen.</div>' : ''}
+      ${t.type === 'reduced' ? '<div style="margin-top:8px;font-size:13px;color:#fbbf24">Ermäßigt: Bitte Studierendenausweis beim Einlass vorzeigen.</div>' : ''}
     </td></tr>`).join('');
 
   return `<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0;background:#0b0612;color:#f5f3ff;font-family:Helvetica,Arial,sans-serif">
@@ -43,9 +43,10 @@ function ticketMailHtml(order) {
     </td></tr>
     <tr><td style="padding:0 24px"><table role="presentation" width="100%">${rows}</table></td></tr>
     <tr><td style="padding:16px 24px 24px;font-size:13px;color:#c4b5fd;line-height:1.6;text-align:center">
-      Bestellung ${escapeHtml(order.id.slice(0, 8))} · Summe ${euro(order.total_cents)}<br>
+      Bestellung ${escapeHtml(order.id.slice(0, 8))} · Summe ${euro(order.total_cents)}${order.discount_cents ? ` (Newsletter-Rabatt −${euro(order.discount_cents)})` : ''}<br>
       ${escapeHtml(taxNote(order.total_cents))}<br>
       <a href="${orderUrl}" style="color:#e879f9">Tickets online ansehen</a><br><br>
+      Einlass ab 18 Jahren. Fotografieren ist erlaubt, Filmen nicht.<br>
       Tickets sind übertragbar, eine Rückerstattung ist nicht möglich.<br>
       ${escapeHtml(organizerLine())}
     </td></tr>
@@ -59,36 +60,113 @@ function ticketMailText(order) {
     `danke für deine Bestellung bei Jokes & Tonic – ${config.event.subtitle}!`, '',
     `${dateLong(ev.date)}, Einlass ${ev.doors} Uhr, Beginn ${ev.start} Uhr`,
     `${config.event.venue}, ${config.event.address}`, '',
-    `${order.tickets.length} Ticket(s), Summe ${euro(order.total_cents)}.`,
+    `${order.tickets.length} Ticket(s), Summe ${euro(order.total_cents)}${order.discount_cents ? ` (Newsletter-Rabatt −${euro(order.discount_cents)})` : ''}.`,
     taxNote(order.total_cents),
     'Die QR-Codes hängen an dieser Mail. Online ansehen:',
     `${config.baseUrl}/bestellung/${order.id}`, '',
+    ...(order.tickets.some((t) => t.type === 'reduced') ? ['Ermäßigt: Bitte Studierendenausweis beim Einlass vorzeigen.'] : []),
+    'Einlass ab 18 Jahren. Fotografieren ist erlaubt, Filmen nicht.',
     'Tickets sind übertragbar, eine Rückerstattung ist nicht möglich.', '',
     organizerLine(),
   ].join('\n');
 }
 
-async function sendTickets(order) {
-  const attachments = await Promise.all(order.tickets.map(async (t, i) => ({
-    filename: `ticket-${i + 1}.png`, content: await qrPng(t.id), cid: `qr-${t.id}`,
-  })));
-  const msg = {
-    from: config.mailFrom,
-    to: order.email,
-    replyTo: config.organizer.email,
-    subject: `Deine Tickets: Jokes & Tonic am ${dateLong(order.event.date)}`,
-    text: ticketMailText(order),
-    html: ticketMailHtml(order),
-    attachments,
-  };
-  const info = await transport.sendMail(msg);
-  if (!config.smtp) {
-    fs.mkdirSync(outbox, { recursive: true });
-    const file = path.join(outbox, `${new Date().toISOString().replace(/[:.]/g, '-')}_${order.id.slice(0, 8)}.eml`);
-    fs.writeFileSync(file, info.message);
-    console.log(`[mail] Kein SMTP konfiguriert → gespeichert unter ${file}`);
+/** Schickt eine Mail über Brevo oder legt sie (ohne API-Key) als .eml in data/outbox ab. */
+async function deliver({ to, toName, subject, text, html, attachments = [], tag }) {
+  if (config.brevo.apiKey) {
+    const res = await fetch(`${BREVO_API}/smtp/email`, {
+      method: 'POST',
+      headers: { 'api-key': config.brevo.apiKey, 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({
+        sender: { name: config.mail.fromName, email: config.mail.fromEmail },
+        to: [{ email: to, ...(toName ? { name: toName } : {}) }],
+        replyTo: { email: config.mail.replyTo },
+        subject, textContent: text, htmlContent: html,
+        ...(attachments.length ? { attachment: attachments.map((a) => ({ name: a.filename, content: a.content.toString('base64') })) } : {}),
+        ...(tag ? { tags: [tag] } : {}),
+      }),
+    });
+    if (!res.ok) throw new Error(`Brevo ${res.status}: ${(await res.text()).slice(0, 200)}`);
+    return res.json();
   }
+  const info = await fileTransport.sendMail({
+    from: { name: config.mail.fromName, address: config.mail.fromEmail },
+    to, replyTo: config.mail.replyTo, subject, text, html, attachments,
+  });
+  fs.mkdirSync(outbox, { recursive: true });
+  const file = path.join(outbox, `${new Date().toISOString().replace(/[:.]/g, '-')}_${tag || 'mail'}_${Math.random().toString(36).slice(2, 6)}.eml`);
+  fs.writeFileSync(file, info.message);
+  console.log(`[mail] Kein Brevo-Key → gespeichert unter ${file}`);
   return info;
 }
 
-module.exports = { sendTickets, qrPng, qrPayload, ticketMailHtml };
+async function sendTickets(order) {
+  const inline = !config.brevo.apiKey; // Brevo kennt keine eingebetteten Bilder, dort kommen die QR-Codes per Link + Anhang
+  const attachments = await Promise.all(order.tickets.map(async (t, i) => ({
+    filename: `ticket-${i + 1}.png`, content: await qrPng(t.id), ...(inline ? { cid: `qr-${t.id}` } : {}),
+  })));
+  return deliver({
+    to: order.email, toName: order.name, tag: 'tickets',
+    subject: `Deine Tickets: Jokes & Tonic am ${dateLong(order.event.date)}`,
+    text: ticketMailText(order), html: ticketMailHtml(order, { inline }), attachments,
+  });
+}
+
+/** Mail mit dem persönlichen Newsletter-Rabattcode (nach dem Double-Opt-in). */
+function sendDiscountCode({ email, code, percent }) {
+  const dc = config.newsletterDiscount;
+  const types = dc.appliesTo.map((id) => config.ticketTypes.find((t) => t.id === id)?.label || id).join(' und ');
+  const rules = [
+    `Gilt für ${types}-Tickets${dc.maxTicketsPerCode ? ` (bis zu ${dc.maxTicketsPerCode} Tickets)` : ''}`,
+    'einmal einlösbar',
+    ...(dc.combinableWithEarlyBird ? [] : ['nicht mit Early Bird kombinierbar']),
+  ].join(', ') + '.';
+  const url = `${config.baseUrl}/#tickets`;
+  const html = `<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0;background:#0b0612;color:#f5f3ff;font-family:Helvetica,Arial,sans-serif">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#0b0612"><tr><td align="center" style="padding:24px 12px">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:520px;background:#150b24;border:1px solid #3b2066;border-radius:16px">
+    <tr><td style="padding:28px 24px 8px;text-align:center">
+      <div style="font-size:30px;font-weight:800;color:#e879f9;letter-spacing:1px">JOKES &amp; TONIC</div>
+      <div style="font-size:14px;color:#c4b5fd;letter-spacing:3px;text-transform:uppercase">${escapeHtml(config.event.subtitle)}</div>
+    </td></tr>
+    <tr><td style="padding:16px 24px 28px;text-align:center;font-size:15px;line-height:1.55">
+      Schön, dass du dabei bist! Als Dankeschön bekommst du ${percent} % Rabatt auf deine nächste Bestellung.
+      <div style="margin:20px 0;padding:18px;border:2px dashed #e879f9;border-radius:12px;font-family:monospace;font-size:28px;letter-spacing:3px;color:#fff">${escapeHtml(code)}</div>
+      <div style="font-size:13px;color:#c4b5fd">${escapeHtml(rules)}<br>Einfach im Ticket-Checkout ins Feld „Rabattcode“ eintragen.</div>
+      <p style="margin:22px 0 0"><a href="${url}" style="display:inline-block;background:#e879f9;color:#160818;text-decoration:none;font-weight:700;padding:12px 22px;border-radius:999px">Tickets sichern</a></p>
+    </td></tr>
+    <tr><td style="padding:0 24px 24px;font-size:12px;color:#a78bfa;text-align:center">${escapeHtml(organizerLine())}</td></tr>
+  </table></td></tr></table></body></html>`;
+  const text = [
+    'Schön, dass du dabei bist!', '',
+    `Dein persönlicher Code für ${percent} % Rabatt: ${code}`, rules,
+    'Einfach im Ticket-Checkout ins Feld „Rabattcode“ eintragen:', url, '', organizerLine(),
+  ].join('\n');
+  return deliver({ to: email, tag: 'rabattcode', subject: `Dein ${percent} %-Code für Jokes & Tonic`, text, html });
+}
+
+/**
+ * Startet das Double-Opt-in. Mit Brevo verschickt Brevo die Bestätigungsmail und leitet danach auf confirmUrl um.
+ * Ohne Brevo-Key landet eine Vorschau der Bestätigungsmail im Outbox-Ordner.
+ */
+async function startDoubleOptIn(email, confirmUrl) {
+  const b = config.brevo;
+  if (b.apiKey) {
+    if (!b.newsletterListId || !b.doiTemplateId) throw new Error('BREVO_LIST_ID und BREVO_DOI_TEMPLATE_ID fehlen.');
+    const res = await fetch(`${BREVO_API}/contacts/doubleOptinConfirmation`, {
+      method: 'POST',
+      headers: { 'api-key': b.apiKey, 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ email, includeListIds: [b.newsletterListId], templateId: b.doiTemplateId, redirectionUrl: confirmUrl }),
+    });
+    if (!res.ok) throw new Error(`Brevo ${res.status}: ${(await res.text()).slice(0, 200)}`);
+    return { demo: false };
+  }
+  await deliver({
+    to: email, tag: 'newsletter-optin', subject: 'Bitte bestätige deine Anmeldung (Vorschau)',
+    text: `Bitte bestätige deine Newsletter-Anmeldung:\n${confirmUrl}`,
+    html: `<p>Bitte bestätige deine Newsletter-Anmeldung:</p><p><a href="${confirmUrl}">Anmeldung bestätigen</a></p>`,
+  });
+  return { demo: true };
+}
+
+module.exports = { sendTickets, sendDiscountCode, startDoubleOptIn, deliver, qrPng, qrPayload, ticketMailHtml };

@@ -3,27 +3,11 @@
 
 const env = process.env;
 
-/** Erster Donnerstag eines Monats (month: 0–11). */
-function firstThursday(year, month) {
-  const d = new Date(Date.UTC(year, month, 1));
-  const offset = (4 - d.getUTCDay() + 7) % 7; // 4 = Donnerstag
-  return new Date(Date.UTC(year, month, 1 + offset));
-}
-
-function pad(n) { return String(n).padStart(2, '0'); }
-
-/** Termine: jeden ersten Donnerstag ab Januar 2027 für die nächsten 12 Monate. */
-function buildEvents() {
-  const out = [];
-  for (let i = 0; i < 12; i++) {
-    const year = 2027 + Math.floor(i / 12);
-    const month = i % 12;
-    const d = firstThursday(year, month);
-    const date = `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
-    out.push({ id: date, date, doors: '18:30', start: '19:30' });
-  }
-  return out;
-}
+// Termine 2027: einmal im Monat, donnerstags. Jeder Termin hat eigene Kontingente.
+// Neue Termine einfach unten anhängen (Format JJJJ-MM-TT).
+const DATES = ['2027-01-07', '2027-02-11', '2027-03-04', '2027-04-01', '2027-05-13', '2027-06-03'];
+const DOORS = '18:30';
+const START = '19:30';
 
 module.exports = {
   port: Number(env.PORT || 3000),
@@ -39,23 +23,37 @@ module.exports = {
     host: 'Helene von Troja',
   },
 
-  events: buildEvents(),
+  events: DATES.map((date) => ({ id: date, date, doors: DOORS, start: START })),
   // Termine, die ausfallen (z. B. '2027-04-01'), hier eintragen:
   cancelledDates: [],
 
-  // ⚠ Preisstaffel noch nicht final (Vorschlag an Helene). Preise in Cent.
+  // Preise in Cent, Kontingente gelten pro Termin.
   ticketTypes: [
-    { id: 'early', label: 'Early Bird', price: 1699, limitPerEvent: 15, note: 'Max. 15 pro Abend' },
-    { id: 'normal', label: 'Normal', price: 1999, note: null },
-    { id: 'reduced', label: 'Ermäßigt', price: 1699, limitPerEvent: 15, note: 'Studierende, Schüler:innen, Azubis · Nachweis am Einlass' },
+    { id: 'early', label: 'Early Bird', price: 1699, limitPerEvent: 15, note: 'Die ersten 15, danach weg' },
+    { id: 'reduced', label: 'Ermäßigt', price: 1999, limitPerEvent: 15, note: 'Studierendenausweis beim Einlass vorzeigen' },
+    { id: 'normal', label: 'Normal', price: 2300, note: null },
   ],
-  boxOfficePrice: 2199, // Abendkasse, nur zur Info auf der Seite
+  // Abendkasse: nur Info auf der Seite. ⚠ Preis noch offen, bis dahin steht dort „voraussichtlich“.
+  boxOffice: { price: 2300, final: false },
+
+  // Newsletter-Rabatt: ein persönlicher Code pro bestätigter Anmeldung (nach dem Double-Opt-in)
+  newsletterDiscount: {
+    enabled: true,
+    percent: 20,
+    appliesTo: ['normal', 'reduced'], // Ticketarten, auf die der Rabatt gilt
+    combinableWithEarlyBird: false, // false = Bestellung mit Early Bird + Code wird abgelehnt
+    maxTicketsPerCode: null, // null = alle passenden Tickets der Bestellung, sonst z. B. 2
+    codePrefix: 'JT',
+  },
+
   maxTicketsPerOrder: 10,
   reservationMinutes: 15, // so lange sind Plätze während der Zahlung reserviert
   salesCloseMinutesBeforeStart: 0, // Online-Verkauf endet zum Showbeginn
 
-  // ⚠ Umsatzsteuer-Status offen: true = Kleinunternehmerin (§ 19 UStG), false = 7 % USt, null = noch offen
-  kleinunternehmer: null,
+  // Umsatzsteuer: Helene ist keine Kleinunternehmerin.
+  kleinunternehmer: false,
+  // ⚠ 7 % = ermäßigter Satz für Kleinkunst-Veranstaltungen, muss der Steuerberater noch bestätigen
+  vatRate: 7,
 
   organizer: {
     name: 'Helene Trojanski',
@@ -70,7 +68,7 @@ module.exports = {
   links: {
     bar: 'https://www.instagram.com/diekampbar',
     helene: 'https://www.instagram.com/helenevontroja_',
-    spotifind: null, // ⚠ Link zu SPOTIFIND fehlt noch, auf der Seite steht er in public/site-config.js
+    spotifind: 'https://spotifind.de/jokes-tonic-paderborn',
   },
 
   // Zahlungsanbieter: 'mock' (Test, keine echte Zahlung), später 'stripe' / 'paypal'
@@ -82,13 +80,19 @@ module.exports = {
     sessionSecret: env.SESSION_SECRET || 'dev-secret-bitte-in-produktion-aendern',
   },
 
-  smtp: env.SMTP_HOST ? {
-    host: env.SMTP_HOST,
-    port: Number(env.SMTP_PORT || 465),
-    secure: (env.SMTP_SECURE || 'true') === 'true',
-    auth: { user: env.SMTP_USER, pass: env.SMTP_PASS },
-  } : null,
-  mailFrom: env.MAIL_FROM || '"Jokes & Tonic" <comedyhelenevontroja@gmail.com>',
+  // Brevo: Ticket-Mails (Transaktions-Mails) und Newsletter. Ohne API-Key läuft alles im Demo-Modus:
+  // Mails landen als .eml in data/outbox, nichts wird verschickt.
+  brevo: {
+    apiKey: env.BREVO_API_KEY || null,
+    newsletterListId: Number(env.BREVO_LIST_ID) || null, // Liste für Newsletter-Kontakte
+    doiTemplateId: Number(env.BREVO_DOI_TEMPLATE_ID) || null, // Vorlage der Bestätigungsmail (Double-Opt-in)
+  },
+  mail: {
+    fromName: 'Jokes & Tonic',
+    // ⚠ Absenderadresse muss in Brevo bestätigt sein, am besten eine Adresse der eigenen Domain
+    fromEmail: env.MAIL_FROM_EMAIL || 'comedyhelenevontroja@gmail.com',
+    replyTo: 'comedyhelenevontroja@gmail.com',
+  },
 
   isProduction: env.NODE_ENV === 'production',
 };

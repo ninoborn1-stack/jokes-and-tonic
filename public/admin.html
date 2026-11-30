@@ -97,7 +97,7 @@
         $('#app').hidden = false;
         const w = [];
         if (d.payments.includes('mock')) w.push('Testmodus: Es wird kein echtes Geld eingezogen (Zahlungsart „mock“ aktiv).');
-        if (!d.smtp) w.push('Kein Mailserver eingerichtet: Ticket-Mails werden nur als Datei in data/outbox gespeichert.');
+        if (!d.mail) w.push('Kein Brevo-Zugang eingerichtet: Ticket-Mails werden nur als Datei in data/outbox gespeichert.');
         $('#warnings').innerHTML = w.map((x) => `<p class="notice">${esc(x)}</p>`).join('');
         $('#events').innerHTML = d.events.map((e) => `<tr data-id="${e.id}" class="${e.id === current ? 'sel' : ''}">
           <td>${esc(e.label)}${e.cancelled ? ' <span class="badge bad">fällt aus</span>' : ''}</td>

@@ -131,7 +131,7 @@
     el.innerHTML = `<div>
       <h1>${titles[r.result] || 'Fehler'}</h1>
       ${t ? `<p class="big-type">${esc(t.typeLabel)}</p><p>${esc(t.name)}</p>` : ''}
-      ${t?.type === 'reduced' && r.result === 'ok' ? '<div class="alert">Ermäßigung: Nachweis prüfen!</div>' : ''}
+      ${t?.type === 'reduced' && r.result === 'ok' ? '<div class="alert">Ermäßigt: Studierendenausweis prüfen!</div>' : ''}
       <p>${esc(r.message)}${r.result === 'used' && r.checkedInAt ? ` um ${fmtTime(r.checkedInAt)} Uhr` : ''}</p>
       <div class="btns">
         <button class="btn" data-act="next">Weiter scannen</button>

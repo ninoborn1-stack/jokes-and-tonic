@@ -4,13 +4,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Jokes &amp; Tonic – Paderborn unfiltered · Tickets</title>
-  <meta name="description" content="Stand-up-Comedy jeden ersten Donnerstag in der KamPBar Paderborn. Mit Helene von Troja, Profis und Newcomern aus ganz Deutschland. Jetzt Tickets sichern.">
+  <meta name="description" content="Stand-up-Comedy einmal im Monat, donnerstags, in der KamPBar Paderborn. Mit Helene von Troja, Profis und Newcomern aus ganz Deutschland. Jetzt Tickets sichern.">
   <meta property="og:title" content="Jokes & Tonic – Paderborn unfiltered">
-  <meta property="og:description" content="Stand-up-Comedy jeden ersten Donnerstag in der KamPBar. Tickets online.">
+  <meta property="og:description" content="Stand-up-Comedy einmal im Monat, donnerstags, in der KamPBar. Tickets online.">
   <meta property="og:image" content="/img/bar-buehne.jpg">
   <meta name="theme-color" content="#07040d">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="preload" href="img/logos/jokes-tonic.webp" as="image">
+  <link rel="preload" href="fonts/anton-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -28,7 +29,7 @@
         <div class="hero-text">
           <p class="hero-pre">Stand-up-Comedy in der KamPBar</p>
           <h1 class="hero-logo"><img src="img/logos/jokes-tonic.webp" alt="Jokes &amp; Tonic – Paderborn unfiltered" width="1200" height="484" fetchpriority="high"></h1>
-          <p class="hero-lead">Jeden ersten Donnerstag mit der Berliner Stand-up-Comedienne Helene von Troja, coolen Profis und Newcomern aus ganz Deutschland. Lasst uns gemeinsam einen mega lustigen Abend haben.</p>
+          <p class="hero-lead">Einmal im Monat, donnerstags, mit der Berliner Stand-up-Comedienne Helene von Troja, coolen Profis und Newcomern aus ganz Deutschland. Lasst uns gemeinsam einen mega lustigen Abend haben.</p>
           <a class="hero-link" href="#tickets">Alle Termine &amp; Tickets ↓</a>
         </div>
 
@@ -53,10 +54,10 @@
       </div>
     </section>
 
-    <div class="band" aria-label="Jeden ersten Donnerstag, KamPBar Paderborn, Einlass 18:30, Beginn 19:30, 60 Plätze">
+    <div class="band" aria-label="Einmal im Monat, donnerstags, KamPBar Paderborn, Einlass 18:30, Beginn 19:30, 60 Plätze">
       <div class="band-track" aria-hidden="true">
-        <span>Jeden 1. Donnerstag</span><i>✦</i><span class="o">KamPBar Paderborn</span><i>✦</i><span>Einlass 18:30</span><i>✦</i><span class="o">Show 19:30</span><i>✦</i><span>Nur 60 Plätze</span><i>✦</i><span class="o">Stand-up unfiltered</span><i>✦</i>
-        <span>Jeden 1. Donnerstag</span><i>✦</i><span class="o">KamPBar Paderborn</span><i>✦</i><span>Einlass 18:30</span><i>✦</i><span class="o">Show 19:30</span><i>✦</i><span>Nur 60 Plätze</span><i>✦</i><span class="o">Stand-up unfiltered</span><i>✦</i>
+        <span>Einmal im Monat donnerstags</span><i>✦</i><span class="o">KamPBar Paderborn</span><i>✦</i><span>Einlass 18:30</span><i>✦</i><span class="o">Show 19:30</span><i>✦</i><span>Nur 60 Plätze</span><i>✦</i><span class="o">Stand-up unfiltered</span><i>✦</i>
+        <span>Einmal im Monat donnerstags</span><i>✦</i><span class="o">KamPBar Paderborn</span><i>✦</i><span>Einlass 18:30</span><i>✦</i><span class="o">Show 19:30</span><i>✦</i><span>Nur 60 Plätze</span><i>✦</i><span class="o">Stand-up unfiltered</span><i>✦</i>
       </div>
     </div>
 
@@ -64,8 +65,9 @@
       <div class="wrap">
         <div class="sec-head">
           <h2>Tickets</h2>
-          <p class="muted">Termin wählen, Tickets wählen, fertig. Deine Tickets kommen direkt per E-Mail, mit einem QR-Code pro Person. Keine Rückgabe, aber weitergeben geht jederzeit.</p>
+          <p class="muted">Termin wählen, Tickets wählen, fertig. Deine Tickets kommen direkt per E-Mail, mit einem QR-Code pro Person. Jeder Termin ist einzeln buchbar.</p>
         </div>
+        <p class="date-list" id="date-list"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/></svg><b>Termine 2027</b><span id="date-list-items">07.01. · 11.02. · 04.03. · 01.04. · 13.05. · 03.06.</span><span class="muted">jeweils Do, Einlass 18:30, Beginn 19:30</span></p>
         <p class="notice" id="cancel-msg" hidden></p>
         <form class="ticket-grid" id="checkout" novalidate>
           <div class="tg-main">
@@ -79,12 +81,26 @@
             </div>
             <div class="types" id="types"></div>
             <p class="box-office" id="box-office"></p>
+            <ul class="rules" aria-label="Gut zu wissen">
+              <li><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg><span><b>Ab 18</b> Einlass nur für Volljährige</span></li>
+              <li><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg><span><b>Fotos ja</b> Filmen bitte nicht</span></li>
+              <li><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3 4 7l4 4"/><path d="M4 7h16"/><path d="m16 21 4-4-4-4"/><path d="M20 17H4"/></svg><span><b>Weitergeben ok</b> keine Rückerstattung</span></li>
+              <li><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 10h2"/><path d="M16 14h2"/><path d="M6.17 15a3 3 0 0 1 5.66 0"/><circle cx="9" cy="11" r="2"/><rect x="2" y="5" width="20" height="14" rx="2"/></svg><span><b>Ermäßigt</b> nur mit Studierendenausweis</span></li>
+            </ul>
           </div>
 
           <aside class="card summary">
             <h3 class="step-h"><span>3</span>Bestellen</h3>
             <p class="muted sum-date" id="sum-date"></p>
             <ul class="sum-lines" id="sum-lines"></ul>
+            <div class="code-field" id="code-field">
+              <label for="discount-code">Rabattcode</label>
+              <div class="code-row">
+                <span class="code-input"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.85 8.62a4 4 0 0 1 4.78-4.77 4 4 0 0 1 6.74 0 4 4 0 0 1 4.78 4.78 4 4 0 0 1 0 6.74 4 4 0 0 1-4.77 4.78 4 4 0 0 1-6.75 0 4 4 0 0 1-4.78-4.77 4 4 0 0 1 0-6.76Z"/><path d="m15 9-6 6"/><path d="M9 9h.01"/><path d="M15 15h.01"/></svg><input id="discount-code" name="discountCode" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="20" placeholder="z. B. JT-ABC123"></span>
+                <button type="button" class="btn small" id="code-apply">Einlösen</button>
+              </div>
+              <p class="code-msg" id="code-msg" role="status"></p>
+            </div>
             <div class="sum-total"><span>Gesamt</span><b id="sum-total">0,00 €</b></div>
             <p class="tax-note" id="tax-note"></p>
             <label class="field">Name<input name="name" autocomplete="name" required maxlength="120"></label>
@@ -148,7 +164,11 @@
         <details><summary>Wie bekomme ich mein Ticket?</summary><p>Direkt nach der Zahlung per E-Mail, mit einem QR-Code pro Ticket. Zeig den Code am Einlass auf dem Handy oder ausgedruckt.</p></details>
         <details><summary>Kann ich mein Ticket weitergeben?</summary><p>Ja. Die Tickets sind nicht personalisiert. Jeder QR-Code gilt genau einmal, also gib ihn nur an eine Person weiter.</p></details>
         <details><summary>Kann ich mein Ticket zurückgeben?</summary><p>Nein, eine Rückerstattung ist leider nicht möglich. Du kannst dein Ticket aber an Freund:innen weitergeben.</p></details>
-        <details><summary>Wer bekommt den ermäßigten Preis?</summary><p>Studierende, Schüler:innen und Azubis, solange die 15 ermäßigten Tickets pro Abend reichen. Bitte bring einen gültigen Nachweis mit, er wird am Einlass geprüft.</p></details>
+        <details><summary>Wer bekommt den ermäßigten Preis?</summary><p>Studierende, solange die 15 ermäßigten Tickets pro Abend reichen. Bitte zeig deinen Studierendenausweis beim Einlass vor.</p></details>
+        <details><summary>Wann sind die nächsten Shows?</summary><p>Einmal im Monat, donnerstags: 07.01., 11.02., 04.03., 01.04., 13.05. und 03.06.2027. Einlass 18:30, Beginn 19:30. Jeder Termin ist einzeln buchbar.</p></details>
+        <details><summary>Gibt es ein Mindestalter?</summary><p>Ja, die Show ist ab 18.</p></details>
+        <details><summary>Darf ich fotografieren oder filmen?</summary><p>Fotos sind erlaubt, Filmen nicht. So bleibt der Abend ungefiltert.</p></details>
+        <details><summary>Wie bekomme ich den Newsletter-Rabatt?</summary><p id="faq-discount">Melde dich unten zum Newsletter an und bestätige die Mail. Danach bekommst du einen persönlichen Code über 20 % für Normal- oder Ermäßigt-Tickets. Er gilt einmal und lässt sich nicht mit Early Bird kombinieren.</p></details>
         <details><summary>Gibt es eine Abendkasse?</summary><p id="faq-box-office">Ja, solange noch Plätze frei sind. Online ist es günstiger und du hast deinen Platz sicher.</p></details>
         <details><summary>Gibt es Sitzplätze?</summary><p>Ja, freie Platzwahl. Wer früher kommt, sitzt näher an der Bühne.</p></details>
         <details><summary>Ich habe keine E-Mail bekommen.</summary><p>Schau bitte im Spam-Ordner nach. Wenn sie nicht auftaucht, schreib an <a href="mailto:comedyhelenevontroja@gmail.com">comedyhelenevontroja@gmail.com</a>.</p></details>
@@ -161,6 +181,7 @@
             <p class="eyebrow"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>Newsletter</p>
             <h2>Als Erste:r wissen, wer auf der Bühne steht</h2>
             <p class="nl-text">Vorverkaufsstart, Line-up und exklusive Aktionen für Jokes &amp; Tonic. Einmal im Monat, direkt in dein Postfach.</p>
+            <p class="nl-perk"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.85 8.62a4 4 0 0 1 4.78-4.77 4 4 0 0 1 6.74 0 4 4 0 0 1 4.78 4.78 4 4 0 0 1 0 6.74 4 4 0 0 1-4.77 4.78 4 4 0 0 1-6.75 0 4 4 0 0 1-4.78-4.77 4 4 0 0 1 0-6.76Z"/><path d="m15 9-6 6"/><path d="M9 9h.01"/><path d="M15 15h.01"/></svg><span><b><span class="js-pct">20</span> % Rabatt</b> für Abonnent:innen: Nach der Bestätigung bekommst du deinen persönlichen Code für Normal- und Ermäßigt-Tickets. Einmal einlösbar, nicht mit Early Bird kombinierbar.</span></p>
           </div>
           <form class="nl-form" id="nl-form" novalidate>
             <label class="nl-field">
@@ -177,7 +198,7 @@
           <div class="nl-done" id="nl-done" hidden tabindex="-1">
             <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>
             <h3>Fast geschafft!</h3>
-            <p>Wir haben dir eine Mail geschickt. Klick auf den Link darin, um deine Anmeldung zu bestätigen. Erst dann bist du dabei.</p>
+            <p>Wir haben dir eine Mail geschickt. Klick auf den Link darin, um deine Anmeldung zu bestätigen. Danach schicken wir dir deinen persönlichen <span class="js-pct">20</span>-%-Code.</p>
             <p class="muted nl-demo" id="nl-demo" hidden>Vorschau: In dieser Demo wird noch keine Mail verschickt.</p>
           </div>
         </div>

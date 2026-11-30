@@ -69,12 +69,19 @@ app.get('/api/session/:role', (req, res) => res.json({ ok: hasSession(req, req.p
 
 // ---------- Öffentliche API ----------
 
+function publicDiscount() {
+  const d = config.newsletterDiscount;
+  return { enabled: d.enabled, percent: d.percent, appliesTo: d.appliesTo, combinableWithEarlyBird: d.combinableWithEarlyBird, maxTicketsPerCode: d.maxTicketsPerCode };
+}
+
 app.get('/api/events', (req, res) => {
   res.json({
     event: config.event,
-    boxOfficePrice: config.boxOfficePrice,
+    boxOffice: config.boxOffice,
     maxTicketsPerOrder: config.maxTicketsPerOrder,
     kleinunternehmer: config.kleinunternehmer,
+    vatRate: config.vatRate,
+    discount: publicDiscount(),
     payments: payments.enabled(),
     events: store.upcomingEvents(6),
   });
@@ -85,12 +92,59 @@ app.post('/api/checkout', async (req, res, next) => {
     if (!req.body.acceptTerms) throw new store.UserError('Bitte bestätige die AGB.');
     const order = store.createOrder({
       eventId: req.body.eventId, items: req.body.items, name: req.body.name,
-      email: req.body.email, provider: req.body.provider,
+      email: req.body.email, provider: req.body.provider, discountCode: req.body.discountCode,
     });
     const redirect = await payments.providers[order.provider].createPayment(order);
     res.json({ redirect });
   } catch (err) { next(err); }
 });
+
+app.post('/api/discount/check', (req, res, next) => {
+  try { res.json(store.checkDiscount(req.body.code, req.body.items)); }
+  catch (err) { next(err); }
+});
+
+// ---------- Newsletter (Brevo, Double-Opt-in) ----------
+
+const nlHits = new Map();
+app.post('/api/newsletter', async (req, res, next) => {
+  try {
+    if (req.body.website) return res.json({ ok: true }); // Honeypot: Bots bekommen „ok“, passiert nichts
+    if (!req.body.consent) throw new store.UserError('Bitte bestätige die Einwilligung, damit wir dir schreiben dürfen.');
+    const h = nlHits.get(req.ip) || { n: 0, since: Date.now() };
+    if (Date.now() - h.since > 3600e3) { h.n = 0; h.since = Date.now(); }
+    if (++h.n > 5) throw new store.UserError('Zu viele Anmeldungen. Bitte versuch es später noch einmal.', 429);
+    nlHits.set(req.ip, h);
+    const { token, email } = store.createSignup(req.body.email);
+    const r = await mailer.startDoubleOptIn(email, `${config.baseUrl}/newsletter/bestaetigt/${token}`);
+    res.json({ ok: true, demo: r.demo });
+  } catch (err) { next(err); }
+});
+
+app.get('/newsletter/bestaetigt/:token', async (req, res, next) => {
+  try {
+    const r = store.confirmSignup(req.params.token);
+    if (!r) return res.status(404).send(plainPage('Link ungültig', '<p>Diesen Bestätigungslink kennen wir nicht. Melde dich bitte noch einmal an.</p><a class="btn" href="/#newsletter">Zum Newsletter</a>'));
+    let body = '<p>Danke, deine Anmeldung ist bestätigt. Ab jetzt erfährst du als Erste:r, wer auf der Bühne steht.</p>';
+    if (r.code) {
+      if (!r.code.sent_at) {
+        try { await mailer.sendDiscountCode({ email: r.email, code: r.code.code, percent: r.code.percent }); store.markCodeSent(r.code.code); }
+        catch (err) { console.error('[mail] Rabattcode nicht verschickt für', r.code.code, err.message); }
+      }
+      body += r.code.used_at
+        ? '<p class="muted">Deinen Rabattcode hast du schon eingelöst.</p>'
+        : `<p>Dein persönlicher Code für ${r.code.percent} % Rabatt:</p><p class="code-box">${escapeHtml(r.code.code)}</p>
+           <p class="muted">Wir haben ihn dir auch per Mail geschickt. Gib ihn im Checkout ins Feld „Rabattcode“ ein. Gilt einmal, nicht mit Early Bird kombinierbar.</p>`;
+    }
+    res.send(plainPage('Anmeldung bestätigt', body + '<a class="btn primary" href="/#tickets">Zu den Tickets</a>'));
+  } catch (err) { next(err); }
+});
+
+function plainPage(title, body) {
+  return `<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta name="robots" content="noindex"><title>${escapeHtml(title)} · Jokes &amp; Tonic</title><link rel="stylesheet" href="/styles.css"></head>
+    <body class="plain"><main class="narrow card"><h1>${escapeHtml(title)}</h1>${body}</main></body></html>`;
+}
 
 async function fulfil(orderId, opts) {
   const { order, changed } = store.markPaid(orderId, opts);
@@ -106,7 +160,7 @@ app.get('/api/order/:id', (req, res) => {
   if (!o) return res.status(404).json({ error: 'Bestellung nicht gefunden' });
   res.json({
     id: o.id, status: o.status, name: o.name, email: o.email, total: o.total_cents,
-    expiresAt: o.expires_at, emailSent: !!o.email_sent_at,
+    expiresAt: o.expires_at, emailSent: !!o.email_sent_at, discount: o.discount_cents || 0, discountCode: o.discount_code || null,
     taxNote: taxNote(o.total_cents), organizer: organizerLine(),
     event: { date: o.event.date, dateLong: dateLong(o.event.date), doors: o.event.doors, start: o.event.start },
     tickets: o.status === 'paid'
@@ -140,6 +194,7 @@ if (config.paymentProviders.includes('mock')) {
       <h1>Testzahlung</h1>
       <p>${escapeHtml(o.name)} · ${escapeHtml(o.email)}<br>${dateLong(o.event.date)}</p>
       <ul>${Object.entries(lines).map(([t, n]) => `<li>${n} × ${escapeHtml(typeLabel(t))}</li>`).join('')}</ul>
+      ${o.discount_cents ? `<p>Newsletter-Rabatt (${escapeHtml(o.discount_code)}): −${euro(o.discount_cents)}</p>` : ''}
       <p class="total">Summe: ${euro(o.total_cents)}</p>
       ${o.status !== 'pending' ? `<p class="error">Diese Bestellung ist ${o.status === 'expired' ? 'abgelaufen' : 'storniert'}.</p>` : ''}
       <form method="post" action="/pay/mock/${o.id}/confirm"><button class="btn primary" ${o.status === 'cancelled' ? 'disabled' : ''}>Zahlung erfolgreich simulieren</button></form>
@@ -189,7 +244,7 @@ app.get('/api/admin/overview', requireRole('admin'), (req, res) => {
       return { id: e.id, label: dateLong(e.date), cancelled: !!e.cancelled, sold: s.sold, doorSales: s.doorSales,
         remaining: s.remaining, revenue: s.revenueCents, checkedIn: s.checkedIn, byType: s.byType };
     }),
-    payments: config.paymentProviders, smtp: !!config.smtp,
+    payments: config.paymentProviders, mail: !!config.brevo.apiKey,
   });
 });
 app.get('/api/admin/orders/:eventId.csv', requireRole('admin'), (req, res) => {
@@ -251,7 +306,7 @@ if (require.main === module) {
   }
   app.listen(config.port, () => {
     console.log(`Jokes & Tonic Tickets läuft auf ${config.baseUrl}`);
-    console.log(`Zahlung: ${config.paymentProviders.join(', ')} · Mail: ${config.smtp ? 'SMTP' : 'nur Datei (data/outbox)'}`);
+    console.log(`Zahlung: ${config.paymentProviders.join(', ')} · Mail: ${config.brevo.apiKey ? 'Brevo' : 'nur Datei (data/outbox)'}`);
     if (!config.isProduction) console.log(`Dev-Zugänge: Admin-Passwort "${config.secrets.adminPassword}", Scanner-PIN "${config.secrets.scanPin}"`);
   });
 }

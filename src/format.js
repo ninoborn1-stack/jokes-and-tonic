@@ -14,13 +14,15 @@ function typeLabel(type) {
   return config.ticketTypes.find((t) => t.id === type)?.label || type;
 }
 
-/**
- * USt-Hinweis für Belege. Solange `kleinunternehmer` in config.js null ist, kommt ein sichtbarer Platzhalter.
- */
+/** Enthaltene Umsatzsteuer eines Bruttobetrags in Cent (Satz aus config.vatRate). */
+function vatCents(totalCents, rate = config.vatRate) {
+  return Math.round((totalCents * rate) / (100 + rate));
+}
+
+/** USt-Hinweis für Belege und Ticket-Mail. */
 function taxNote(totalCents) {
-  if (config.kleinunternehmer === true) return 'Gemäß § 19 UStG wird keine Umsatzsteuer berechnet.';
-  if (config.kleinunternehmer === false) return `Im Gesamtbetrag sind 7 % USt. enthalten (${euro(Math.round((totalCents * 7) / 107))}).`;
-  return '[PLATZHALTER Umsatzsteuer: Kleinunternehmerin ja/nein noch offen]';
+  if (config.kleinunternehmer) return 'Gemäß § 19 UStG wird keine Umsatzsteuer berechnet.';
+  return `Gesamtbetrag inkl. ${config.vatRate} % USt.: ${euro(vatCents(totalCents))}`;
 }
 
 function organizerLine() {
@@ -30,4 +32,4 @@ function organizerLine() {
 
 const escapeHtml = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-module.exports = { euro, dateLong, typeLabel, escapeHtml, taxNote, organizerLine };
+module.exports = { euro, dateLong, typeLabel, escapeHtml, taxNote, organizerLine, vatCents };

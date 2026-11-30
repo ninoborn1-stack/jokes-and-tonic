@@ -11,6 +11,7 @@
   let demo = false; // Vorschau ohne Server (z. B. GitHub Pages): Beispieldaten, kein echter Kauf
   let selected = null;
   const qty = {};
+  let discount = null; // { code, percent, discountCents, total } nach erfolgreichem „Einlösen“
 
   if (new URLSearchParams(location.search).has('abgebrochen')) {
     const el = $('#cancel-msg'); el.hidden = false; el.textContent = 'Die Zahlung wurde abgebrochen. Deine Reservierung ist aufgehoben, du kannst es einfach nochmal versuchen.';
@@ -33,6 +34,7 @@
 
   function render() {
     renderStatic();
+    renderDateList();
     renderTeaser();
     renderDates();
     renderTypes();
@@ -40,10 +42,15 @@
   }
 
   function renderStatic() {
-    $('#box-office').textContent = `Abendkasse: ${euro(data.boxOfficePrice)}, nur solange Plätze frei sind.`;
-    $('#faq-box-office').textContent = `Ja, für ${euro(data.boxOfficePrice)}, solange noch Plätze frei sind. Online ist es günstiger und du hast deinen Platz sicher.`;
-    $('#tax-note').textContent = data.kleinunternehmer === true ? 'Gemäß § 19 UStG wird keine Umsatzsteuer berechnet.'
-      : data.kleinunternehmer === false ? 'Alle Preise inkl. 7 % USt.' : '';
+    const bo = data.boxOffice;
+    const boPrice = `${bo.final ? '' : 'voraussichtlich '}${euro(bo.price)}`;
+    $('#box-office').textContent = `Abendkasse: ${boPrice}, nur solange Plätze frei sind.`;
+    $('#faq-box-office').textContent = `Ja, ${boPrice}, solange noch Plätze frei sind. Online ist es günstiger und du hast deinen Platz sicher.`;
+    $('#tax-note').textContent = data.kleinunternehmer ? 'Gemäß § 19 UStG wird keine Umsatzsteuer berechnet.' : `Alle Preise inkl. ${data.vatRate} % USt.`;
+    const dc = data.discount || {};
+    document.querySelectorAll('.js-pct').forEach((el) => { el.textContent = dc.percent; });
+    $('#code-field').hidden = !dc.enabled;
+    document.querySelectorAll('.nl-perk').forEach((el) => { el.hidden = !dc.enabled; });
 
     const box = $('#pay-options');
     if (!box.dataset.done) {
@@ -61,7 +68,22 @@
   function pick(id) {
     const ev = data.events.find((e) => e.id === id);
     if (!ev || ev.cancelled) return;
-    selected = ev; Object.keys(qty).forEach((k) => delete qty[k]); render();
+    selected = ev; Object.keys(qty).forEach((k) => delete qty[k]); discountChanged(); render();
+  }
+
+  function renderDateList() {
+    const box = $('#date-list-items');
+    box.innerHTML = '';
+    data.events.forEach((ev, i) => {
+      const p = parts(ev.date);
+      const a = document.createElement('a');
+      a.href = '#tickets';
+      a.textContent = `${String(p.d).padStart(2, '0')}.${String(p.m).padStart(2, '0')}.`;
+      if (ev.cancelled) a.className = 'off';
+      a.addEventListener('click', (e) => { e.preventDefault(); pick(ev.id); });
+      if (i) box.append(' · ');
+      box.append(a);
+    });
   }
 
   function renderTeaser() {
@@ -136,7 +158,7 @@
       const out = t.remaining === 0;
       row.className = 'type-row' + (out || !open ? ' disabled' : '');
       const note = out ? `<span class="tag">${t.label} vergriffen</span>`
-        : [t.id === 'early' ? '' : t.note, t.limit ? `Max. ${t.limit} pro Abend · <span class="tag">noch ${t.remaining}</span>` : '']
+        : [t.note, t.limit ? `${t.id === 'early' ? '' : `Max. ${t.limit} pro Abend · `}<span class="tag">noch ${t.remaining}</span>` : '']
           .filter(Boolean).join(' · ');
       row.innerHTML = `<div><span class="type-name"></span><span class="type-price">${euro(t.price)}</span><div class="type-note">${note}</div></div>
         <div class="stepper"><button type="button" aria-label="weniger">–</button><output aria-live="polite">${n}</output><button type="button" aria-label="mehr">+</button></div>`;
@@ -144,8 +166,8 @@
       const [minus, plus] = row.querySelectorAll('button');
       minus.disabled = !open || n === 0;
       plus.disabled = !open || n >= t.remaining || totalQty() >= Math.min(data.maxTicketsPerOrder, selected.remaining);
-      minus.addEventListener('click', () => { qty[t.id] = n - 1; renderTypes(); renderSummary(); });
-      plus.addEventListener('click', () => { qty[t.id] = n + 1; renderTypes(); renderSummary(); });
+      minus.addEventListener('click', () => { qty[t.id] = n - 1; discountChanged(); renderTypes(); renderSummary(); });
+      plus.addEventListener('click', () => { qty[t.id] = n + 1; discountChanged(); renderTypes(); renderSummary(); });
       box.append(row);
     }
     cap.hidden = false;
@@ -174,6 +196,14 @@
       }
     }
     if (!total) lines.innerHTML = '<li class="muted">Noch keine Tickets gewählt</li>';
+    if (total && discount) {
+      const li = document.createElement('li');
+      li.className = 'discount';
+      li.innerHTML = `<span>Rabatt ${discount.percent} % · </span><span>−${euro(discount.discountCents)}</span>`;
+      li.firstChild.append(discount.code);
+      lines.append(li);
+      total = discount.total;
+    }
     $('#sum-total').textContent = euro(total);
     const can = !!selected && selected.salesOpen && totalQty() > 0;
     $('#buy').disabled = !can;
@@ -196,6 +226,7 @@
         body: JSON.stringify({
           eventId: selected.id, items: qty, name: f.name.value, email: f.email.value,
           provider: f.provider?.value || (f.querySelector('[name=provider]:checked') || {}).value, acceptTerms: true,
+          discountCode: discount?.code || undefined,
         }),
       });
       const body = await res.json();
@@ -204,9 +235,57 @@
     } catch (ex) {
       btn.textContent = 'Zahlungspflichtig bestellen';
       await load(true);
+      if (discount) await applyCode(true);
       err.textContent = ex.message;
     }
   });
+
+  // ---------- Rabattcode ----------
+  const codeMsg = (text, ok) => { const m = $('#code-msg'); m.textContent = text; m.className = 'code-msg' + (ok ? ' ok' : text ? ' bad' : ''); };
+
+  /** Demo ohne Server: Regeln aus der Config im Browser nachrechnen, jeder Code im Format JT-XXXXXX gilt. */
+  function demoCheck(code) {
+    const dc = data.discount;
+    if (!/^JT-[A-Z2-9]{6}$/.test(code)) throw new Error('Diesen Rabattcode gibt es nicht. Bitte prüf die Schreibweise.');
+    const chosen = selected.types.flatMap((t) => Array(qty[t.id] || 0).fill(t));
+    if (!dc.combinableWithEarlyBird && chosen.some((t) => t.id === 'early')) throw new Error('Der Rabattcode lässt sich nicht mit Early-Bird-Tickets kombinieren.');
+    let elig = chosen.filter((t) => dc.appliesTo.includes(t.id)).sort((a, b) => b.price - a.price);
+    if (!elig.length) throw new Error('Der Rabattcode gilt nur für Normal- und Ermäßigt-Tickets.');
+    if (dc.maxTicketsPerCode) elig = elig.slice(0, dc.maxTicketsPerCode);
+    const off = elig.reduce((s, t) => s + Math.round((t.price * dc.percent) / 100), 0);
+    const sum = chosen.reduce((s, t) => s + t.price, 0);
+    return { code, percent: dc.percent, discountCents: off, total: sum - off };
+  }
+
+  async function applyCode(silent) {
+    const code = $('#discount-code').value.trim().toUpperCase().replace(/\s+/g, '');
+    discount = null;
+    if (!code) { codeMsg(silent ? '' : 'Bitte gib einen Rabattcode ein.'); renderSummary(); return; }
+    if (!totalQty()) { codeMsg('Wähl zuerst deine Tickets, dann kannst du den Code einlösen.'); renderSummary(); return; }
+    try {
+      if (demo) discount = demoCheck(code);
+      else {
+        const res = await fetch('api/discount/check', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, items: qty }) });
+        const body = await res.json();
+        if (!res.ok) throw new Error(body.error || 'Fehler');
+        discount = body;
+      }
+      codeMsg(`${discount.percent} % Rabatt eingelöst: −${euro(discount.discountCents)}${demo ? ' (Vorschau)' : ''}`, true);
+    } catch (ex) { codeMsg(ex.message); }
+    renderSummary();
+  }
+
+  let recheck;
+  function discountChanged() {
+    if (!discount && !$('#discount-code').value.trim()) return;
+    if (!totalQty()) { discount = null; codeMsg(''); return; }
+    clearTimeout(recheck);
+    recheck = setTimeout(() => applyCode(true), 250);
+  }
+
+  $('#code-apply').addEventListener('click', () => applyCode(false));
+  $('#discount-code').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); applyCode(false); } });
+  $('#discount-code').addEventListener('input', () => { if (discount) { discount = null; codeMsg(''); renderSummary(); } });
 
   // ---------- Line-up-Links (aus site-config.js) ----------
   const cfg = window.JT_CONFIG || {};
@@ -219,21 +298,19 @@
   }
 
   // ---------- Newsletter ----------
-  // Der Anbieter wird nur in site-config.js gewählt. Double-Opt-in übernimmt der Anbieter.
-  const nl = cfg.newsletter || { provider: 'demo' };
-  const nlProviders = {
-    demo: () => new Promise((r) => setTimeout(r, 600)),
-    brevo: async (email) => {
-      if (!nl.brevoFormUrl) throw new Error('config');
-      const fd = new FormData();
-      fd.append('EMAIL', email); fd.append('OPT_IN', '1'); fd.append('email_address_check', ''); fd.append('locale', 'de');
-      await fetch(nl.brevoFormUrl, { method: 'POST', body: fd, mode: 'no-cors' });
-    },
-    endpoint: async (email) => {
-      const res = await fetch(nl.endpointUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email }) });
-      if (!res.ok) throw new Error('send');
-    },
-  };
+  // Anmeldung läuft über den eigenen Server (/api/newsletter), der Brevo samt Double-Opt-in anspricht.
+  // In der Vorschau ohne Server (GitHub Pages) oder mit provider 'demo' wird nichts verschickt.
+  const nl = cfg.newsletter || { provider: 'server' };
+  const nlDemo = () => demo || nl.provider === 'demo';
+  async function nlSubscribe(f) {
+    if (nlDemo()) return new Promise((r) => setTimeout(r, 600));
+    const res = await fetch('api/newsletter', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: f.email.value.trim(), consent: f.consent.checked, website: f.website.value }),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.error || 'send');
+  }
   $('#nl-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const f = e.currentTarget;
@@ -245,12 +322,12 @@
     const btn = f.querySelector('button');
     btn.disabled = true;
     try {
-      await (nlProviders[nl.provider] || nlProviders.demo)(f.email.value.trim());
+      await nlSubscribe(f);
       f.hidden = true;
-      $('#nl-demo').hidden = nl.provider !== 'demo' && !!nlProviders[nl.provider];
+      $('#nl-demo').hidden = !nlDemo();
       const done = $('#nl-done'); done.hidden = false; done.focus();
-    } catch {
-      err.textContent = 'Das hat leider nicht geklappt. Versuch es bitte später noch einmal.';
+    } catch (ex) {
+      err.textContent = ex.message && ex.message !== 'send' ? ex.message : 'Das hat leider nicht geklappt. Versuch es bitte später noch einmal.';
       btn.disabled = false;
     }
   });

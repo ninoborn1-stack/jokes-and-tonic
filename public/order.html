@@ -33,10 +33,10 @@
               <div class="t-type">Ticket ${i + 1}/${o.tickets.length} · ${esc(t.label)}</div>
               <img src="${t.qr}" alt="QR-Code für Ticket ${i + 1}" width="260" height="260">
               <div class="code">${esc(t.id)}</div>
-              ${t.type === 'reduced' ? '<div style="color:#b45309;font-size:.85rem;margin-top:6px">Nachweis für Ermäßigung mitbringen</div>' : ''}
+              ${t.type === 'reduced' ? '<div style="color:#b45309;font-size:.85rem;margin-top:6px">Studierendenausweis beim Einlass vorzeigen</div>' : ''}
             </div>`).join('')}</div>
-          <p class="muted" style="margin-top:20px;font-size:.9rem">Summe ${euro(o.total)} · Bestellung ${esc(o.id.slice(0, 8))}<br>
-            <span${o.taxNote.startsWith('[') ? ' class="todo"' : ''}>${esc(o.taxNote)}</span><br>${esc(o.organizer)}</p>`;
+          <p class="muted" style="margin-top:20px;font-size:.9rem">Summe ${euro(o.total)}${o.discount ? ` (Newsletter-Rabatt −${euro(o.discount)})` : ''} · Bestellung ${esc(o.id.slice(0, 8))}<br>
+            ${esc(o.taxNote)}<br>Einlass ab 18 Jahren. Fotografieren erlaubt, Filmen nicht.<br>${esc(o.organizer)}</p>`;
       } else if (o.status === 'pending') {
         out.innerHTML = `<h1>Zahlung ausstehend</h1>${head}<p>Wir haben noch keine Zahlungsbestätigung. Das kann ein paar Sekunden dauern, die Seite aktualisiert sich gleich.</p>`;
         setTimeout(() => location.reload(), 4000);
