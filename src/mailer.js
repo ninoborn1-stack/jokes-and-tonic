@@ -3,7 +3,7 @@ const path = require('path');
 const nodemailer = require('nodemailer');
 const QRCode = require('qrcode');
 const config = require('./config');
-const { euro, dateLong, typeLabel, escapeHtml } = require('./format');
+const { euro, dateLong, typeLabel, escapeHtml, taxNote, organizerLine } = require('./format');
 
 // Ohne SMTP-Zugang (Entwicklung) werden Mails als .eml in data/outbox gespeichert statt verschickt.
 const outbox = path.join(config.dataDir, 'outbox');
@@ -44,9 +44,10 @@ function ticketMailHtml(order) {
     <tr><td style="padding:0 24px"><table role="presentation" width="100%">${rows}</table></td></tr>
     <tr><td style="padding:16px 24px 24px;font-size:13px;color:#c4b5fd;line-height:1.6;text-align:center">
       Bestellung ${escapeHtml(order.id.slice(0, 8))} · Summe ${euro(order.total_cents)}<br>
+      ${escapeHtml(taxNote(order.total_cents))}<br>
       <a href="${orderUrl}" style="color:#e879f9">Tickets online ansehen</a><br><br>
       Tickets sind übertragbar, eine Rückerstattung ist nicht möglich.<br>
-      Veranstalterin: ${escapeHtml(config.organizer.name)} (${escapeHtml(config.organizer.stageName)}), ${escapeHtml(config.organizer.street)}, ${escapeHtml(config.organizer.city)}
+      ${escapeHtml(organizerLine())}
     </td></tr>
   </table></td></tr></table></body></html>`;
 }
@@ -59,10 +60,11 @@ function ticketMailText(order) {
     `${dateLong(ev.date)}, Einlass ${ev.doors} Uhr, Beginn ${ev.start} Uhr`,
     `${config.event.venue}, ${config.event.address}`, '',
     `${order.tickets.length} Ticket(s), Summe ${euro(order.total_cents)}.`,
+    taxNote(order.total_cents),
     'Die QR-Codes hängen an dieser Mail. Online ansehen:',
     `${config.baseUrl}/bestellung/${order.id}`, '',
     'Tickets sind übertragbar, eine Rückerstattung ist nicht möglich.', '',
-    `${config.organizer.name} (${config.organizer.stageName})`,
+    organizerLine(),
   ].join('\n');
 }
 

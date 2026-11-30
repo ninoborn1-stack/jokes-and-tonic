@@ -64,11 +64,13 @@ module.exports = {
     city: '10437 Berlin',
     phone: '0151 46751233',
     email: 'comedyhelenevontroja@gmail.com',
+    taxNumber: '31/564/03441', // Steuernummer (Finanzamt)
   },
 
   links: {
     bar: 'https://www.instagram.com/diekampbar',
     helene: 'https://www.instagram.com/helenevontroja_',
+    spotifind: null, // ⚠ Link zu SPOTIFIND fehlt noch, auf der Seite steht er in public/site-config.js
   },
 
   // Zahlungsanbieter: 'mock' (Test, keine echte Zahlung), später 'stripe' / 'paypal'

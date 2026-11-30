@@ -14,6 +14,20 @@ function typeLabel(type) {
   return config.ticketTypes.find((t) => t.id === type)?.label || type;
 }
 
+/**
+ * USt-Hinweis für Belege. Solange `kleinunternehmer` in config.js null ist, kommt ein sichtbarer Platzhalter.
+ */
+function taxNote(totalCents) {
+  if (config.kleinunternehmer === true) return 'Gemäß § 19 UStG wird keine Umsatzsteuer berechnet.';
+  if (config.kleinunternehmer === false) return `Im Gesamtbetrag sind 7 % USt. enthalten (${euro(Math.round((totalCents * 7) / 107))}).`;
+  return '[PLATZHALTER Umsatzsteuer: Kleinunternehmerin ja/nein noch offen]';
+}
+
+function organizerLine() {
+  const o = config.organizer;
+  return `Veranstalterin: ${o.name} (${o.stageName}), ${o.street}, ${o.city} · Steuernummer ${o.taxNumber}`;
+}
+
 const escapeHtml = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-module.exports = { euro, dateLong, typeLabel, escapeHtml };
+module.exports = { euro, dateLong, typeLabel, escapeHtml, taxNote, organizerLine };

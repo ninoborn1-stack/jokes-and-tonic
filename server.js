@@ -6,7 +6,7 @@ const config = require('./src/config');
 const store = require('./src/store');
 const payments = require('./src/payments');
 const mailer = require('./src/mailer');
-const { euro, dateLong, typeLabel, escapeHtml } = require('./src/format');
+const { euro, dateLong, typeLabel, escapeHtml, taxNote, organizerLine } = require('./src/format');
 
 const app = express();
 app.disable('x-powered-by');
@@ -107,6 +107,7 @@ app.get('/api/order/:id', (req, res) => {
   res.json({
     id: o.id, status: o.status, name: o.name, email: o.email, total: o.total_cents,
     expiresAt: o.expires_at, emailSent: !!o.email_sent_at,
+    taxNote: taxNote(o.total_cents), organizer: organizerLine(),
     event: { date: o.event.date, dateLong: dateLong(o.event.date), doors: o.event.doors, start: o.event.start },
     tickets: o.status === 'paid'
       ? o.tickets.map((t) => ({ id: t.id, type: t.type, label: typeLabel(t.type), qr: `/qr/${t.id}.png` }))

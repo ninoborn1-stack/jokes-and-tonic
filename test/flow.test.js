@@ -181,3 +181,14 @@ test('Login-Bremse nach 5 Fehlversuchen', async () => {
   for (let i = 0; i < 5; i++) await post('/api/login/admin', { secret: 'nope' });
   assert.equal((await post('/api/login/admin', { secret: 'adminpw' })).status, 429);
 });
+
+test('Belege: Steuernummer und USt-Platzhalter', () => {
+  const { taxNote, organizerLine } = require('../src/format');
+  const config = require('../src/config');
+  assert.match(organizerLine(), /Steuernummer 31\/564\/03441/);
+  const before = config.kleinunternehmer;
+  config.kleinunternehmer = null; assert.match(taxNote(1999), /PLATZHALTER Umsatzsteuer/);
+  config.kleinunternehmer = true; assert.match(taxNote(1999), /§ 19 UStG/);
+  config.kleinunternehmer = false; assert.match(taxNote(10700), /7 % USt\. enthalten \(7,00/);
+  config.kleinunternehmer = before;
+});

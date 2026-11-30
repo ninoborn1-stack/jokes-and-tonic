@@ -108,13 +108,19 @@
             <figcaption class="sticker"><small>Eure Gastgeberin</small>Helene<br>von Troja</figcaption>
           </figure>
           <div class="show-body">
-            <p class="show-lead">Jeden Monat holt Helene Stand-up-Comedians nach Paderborn. Keine Fernseh-Show, kein Filter, nur Mikro, Bühne und ihr direkt davor.</p>
+            <p class="show-lead">Helene moderiert, plus wechselnde Profis und Newcomer aus ganz Deutschland. Keine Fernseh-Show, kein Filter, nur Mikro, Bühne und ihr direkt davor.</p>
             <ol class="show-list">
-              <li><b>01</b><div><h3>Profis</h3><p>Gestandene Comedians aus ganz Deutschland, die wissen, was sie tun.</p></div></li>
-              <li><b>02</b><div><h3>Newcomer</h3><p>Frische Stimmen, die du hier siehst, bevor sie alle kennen.</p></div></li>
-              <li><b>03</b><div><h3>Überraschung</h3><p>Das Line-up verrät Helene kurz vorher auf Instagram. Wer folgt, weiß es zuerst.</p></div></li>
+              <li><b>01</b><div><h3>Helene moderiert</h3><p>Eure Gastgeberin führt durch den Abend und hält den Laden zusammen.</p></div></li>
+              <li><b>02</b><div><h3>Profis</h3><p>Gestandene Comedians aus ganz Deutschland, die wissen, was sie tun.</p></div></li>
+              <li><b>03</b><div><h3>Newcomer</h3><p>Frische Stimmen, die du hier siehst, bevor sie alle kennen.</p></div></li>
             </ol>
-            <a class="btn ig" href="https://www.instagram.com/helenevontroja_" target="_blank" rel="noopener">@helenevontroja_ auf Instagram →</a>
+            <div class="lineup" id="lineup">
+              <p><b>Wer spielt wann?</b> Das Line-up gibt's kurz vorher auf Instagram und SPOTIFIND.</p>
+              <div class="lineup-btns">
+                <a class="btn ig" id="lineup-ig" href="https://www.instagram.com/helenevontroja_" target="_blank" rel="noopener"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect width="20" height="20" x="2" y="2" rx="5" ry="5"/><path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"/><line x1="17.5" x2="17.51" y1="6.5" y2="6.5"/></svg>Instagram</a>
+                <a class="btn ig" id="lineup-spotifind" href="#" target="_blank" rel="noopener"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/></svg>SPOTIFIND</a>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -148,6 +154,35 @@
         <details><summary>Ich habe keine E-Mail bekommen.</summary><p>Schau bitte im Spam-Ordner nach. Wenn sie nicht auftaucht, schreib an <a href="mailto:comedyhelenevontroja@gmail.com">comedyhelenevontroja@gmail.com</a>.</p></details>
       </div>
     </section>
+    <section id="newsletter" class="nl-sec">
+      <div class="wrap">
+        <div class="nl-card">
+          <div class="nl-copy">
+            <p class="eyebrow"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>Newsletter</p>
+            <h2>Als Erste:r wissen, wer auf der Bühne steht</h2>
+            <p class="nl-text">Vorverkaufsstart, Line-up und exklusive Aktionen für Jokes &amp; Tonic. Einmal im Monat, direkt in dein Postfach.</p>
+          </div>
+          <form class="nl-form" id="nl-form" novalidate>
+            <label class="nl-field">
+              <span class="sr">E-Mail-Adresse</span>
+              <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg>
+              <input type="email" name="email" placeholder="deine@email.de" autocomplete="email" required maxlength="200">
+            </label>
+            <label class="nl-hp" aria-hidden="true">Bitte leer lassen<input type="text" name="website" tabindex="-1" autocomplete="off"></label>
+            <label class="check nl-check"><input type="checkbox" name="consent" required>
+              <span>Ich möchte den Jokes &amp; Tonic-Newsletter per E-Mail bekommen und habe die <a href="datenschutz.html#newsletter" target="_blank">Datenschutzerklärung</a> gelesen. Ich bekomme zuerst eine Mail, in der ich die Anmeldung bestätige. Abmelden geht jederzeit über den Link in jeder Mail.</span></label>
+            <button class="btn primary block nl-btn" type="submit">Anmelden <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg></button>
+            <p class="error nl-error" id="nl-error" role="alert"></p>
+          </form>
+          <div class="nl-done" id="nl-done" hidden tabindex="-1">
+            <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>
+            <h3>Fast geschafft!</h3>
+            <p>Wir haben dir eine Mail geschickt. Klick auf den Link darin, um deine Anmeldung zu bestätigen. Erst dann bist du dabei.</p>
+            <p class="muted nl-demo" id="nl-demo" hidden>Vorschau: In dieser Demo wird noch keine Mail verschickt.</p>
+          </div>
+        </div>
+      </div>
+    </section>
   </main>
 
   <footer>
@@ -164,6 +199,7 @@
     </div>
   </footer>
 
+  <script src="site-config.js"></script>
   <script src="app.js" defer></script>
 </body>
 </html>

@@ -208,5 +208,52 @@
     }
   });
 
+  // ---------- Line-up-Links (aus site-config.js) ----------
+  const cfg = window.JT_CONFIG || {};
+  if (cfg.instagramUrl) $('#lineup-ig').href = cfg.instagramUrl;
+  const sf = $('#lineup-spotifind');
+  if (cfg.spotifindUrl) sf.href = cfg.spotifindUrl;
+  else {
+    sf.removeAttribute('href'); sf.setAttribute('aria-disabled', 'true');
+    sf.insertAdjacentHTML('beforeend', ' <span class="soon">Link folgt</span>');
+  }
+
+  // ---------- Newsletter ----------
+  // Der Anbieter wird nur in site-config.js gewählt. Double-Opt-in übernimmt der Anbieter.
+  const nl = cfg.newsletter || { provider: 'demo' };
+  const nlProviders = {
+    demo: () => new Promise((r) => setTimeout(r, 600)),
+    brevo: async (email) => {
+      if (!nl.brevoFormUrl) throw new Error('config');
+      const fd = new FormData();
+      fd.append('EMAIL', email); fd.append('OPT_IN', '1'); fd.append('email_address_check', ''); fd.append('locale', 'de');
+      await fetch(nl.brevoFormUrl, { method: 'POST', body: fd, mode: 'no-cors' });
+    },
+    endpoint: async (email) => {
+      const res = await fetch(nl.endpointUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email }) });
+      if (!res.ok) throw new Error('send');
+    },
+  };
+  $('#nl-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = e.currentTarget;
+    const err = $('#nl-error');
+    err.textContent = '';
+    if (f.website.value) return; // Spam-Schutz (Honeypot)
+    if (!f.email.value || !f.email.checkValidity()) { err.textContent = 'Bitte gib eine gültige E-Mail-Adresse an.'; f.email.focus(); return; }
+    if (!f.consent.checked) { err.textContent = 'Bitte bestätige die Einwilligung, damit wir dir schreiben dürfen.'; return; }
+    const btn = f.querySelector('button');
+    btn.disabled = true;
+    try {
+      await (nlProviders[nl.provider] || nlProviders.demo)(f.email.value.trim());
+      f.hidden = true;
+      $('#nl-demo').hidden = nl.provider !== 'demo' && !!nlProviders[nl.provider];
+      const done = $('#nl-done'); done.hidden = false; done.focus();
+    } catch {
+      err.textContent = 'Das hat leider nicht geklappt. Versuch es bitte später noch einmal.';
+      btn.disabled = false;
+    }
+  });
+
   load().catch(() => { $('#dates').innerHTML = '<p class="error">Termine konnten nicht geladen werden. Bitte Seite neu laden.</p>'; });
 })();
