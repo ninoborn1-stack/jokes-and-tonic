@@ -145,6 +145,11 @@
   }
 
   const totalQty = () => Object.values(qty).reduce((a, b) => a + b, 0);
+  // Plätze: ein Rudelticket belegt 4 Plätze
+  const seatsOf = (id) => (selected?.types || []).find((t) => t.id === id)?.seats || 1;
+  const totalSeats = () => Object.entries(qty).reduce((a, [id, n]) => a + n * seatsOf(id), 0);
+  const lineLabel = (t) => (t.seats > 1 ? `${t.label} (${t.seats} Personen)` : t.label);
+  const ICON_USERS = '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>';
 
   function renderTypes() {
     const box = $('#types');
@@ -157,15 +162,15 @@
       const row = document.createElement('div');
       const out = t.remaining === 0;
       row.className = 'type-row' + (out || !open ? ' disabled' : '');
-      const note = out ? `<span class="tag">${t.label} vergriffen</span>`
+      const note = out ? `<span class="tag">${t.seats > 1 ? `${t.label}: weniger als ${t.seats} Plätze frei` : `${t.label} vergriffen`}</span>`
         : [t.note, t.limit ? `${t.id === 'early' ? '' : `Max. ${t.limit} pro Abend · `}<span class="tag">noch ${t.remaining}</span>` : '']
           .filter(Boolean).join(' · ');
-      row.innerHTML = `<div><span class="type-name"></span><span class="type-price">${euro(t.price)}</span><div class="type-note">${note}</div></div>
+      row.innerHTML = `<div>${t.icon === 'users' ? ICON_USERS : ''}<span class="type-name"></span><span class="type-price">${euro(t.price)}</span><div class="type-note">${note}</div></div>
         <div class="stepper"><button type="button" aria-label="weniger">–</button><output aria-live="polite">${n}</output><button type="button" aria-label="mehr">+</button></div>`;
       row.querySelector('.type-name').textContent = t.label;
       const [minus, plus] = row.querySelectorAll('button');
       minus.disabled = !open || n === 0;
-      plus.disabled = !open || n >= t.remaining || totalQty() >= Math.min(data.maxTicketsPerOrder, selected.remaining);
+      plus.disabled = !open || n >= t.remaining || totalSeats() + (t.seats || 1) > Math.min(data.maxTicketsPerOrder, selected.remaining);
       minus.addEventListener('click', () => { qty[t.id] = n - 1; discountChanged(); renderTypes(); renderSummary(); });
       plus.addEventListener('click', () => { qty[t.id] = n + 1; discountChanged(); renderTypes(); renderSummary(); });
       box.append(row);
@@ -191,7 +196,7 @@
         total += n * t.price;
         const li = document.createElement('li');
         li.innerHTML = `<span>${n} × </span><span>${euro(n * t.price)}</span>`;
-        li.firstChild.append(t.label);
+        li.firstChild.append(lineLabel(t));
         lines.append(li);
       }
     }
@@ -202,6 +207,10 @@
       li.innerHTML = `<span>Rabatt ${discount.percent} % · </span><span>−${euro(discount.discountCents)}</span>`;
       li.firstChild.append(discount.code);
       lines.append(li);
+      const d = document.createElement('li');
+      d.className = 'discount-detail';
+      d.textContent = appliedText(discount);
+      lines.append(d);
       total = discount.total;
     }
     $('#sum-total').textContent = euro(total);
@@ -243,18 +252,38 @@
   // ---------- Rabattcode ----------
   const codeMsg = (text, ok) => { const m = $('#code-msg'); m.textContent = text; m.className = 'code-msg' + (ok ? ' ok' : text ? ' bad' : ''); };
 
+  /** „angerechnet auf 2 Tickets: 1 × Normal, 1 × Ermäßigt“ – zeigt, wofür der Rabatt gilt. */
+  function appliedText(d) {
+    const list = (d.applied || []).map((a) => `${a.count} × ${a.label}`).join(', ');
+    const n = (d.applied || []).reduce((s, a) => s + a.count, 0);
+    const chosen = selected ? selected.types.filter((t) => (data.discount.appliesTo || []).includes(t.id)).reduce((s, t) => s + (qty[t.id] || 0), 0) : 0;
+    const more = chosen - n;
+    const rest = more > 0 ? ` ${more === 1 ? '1 weiteres Ticket' : `${more} weitere Tickets`} zum vollen Preis (max. ${d.maxTickets} pro Code).` : '';
+    return `Angerechnet auf ${n === 1 ? '1 Ticket' : `${n} Tickets`}: ${list}.${rest}`;
+  }
+
+  const NOT_COMBINABLE = { early: 'Early-Bird-Tickets', group: 'dem Rudelticket' };
+
   /** Demo ohne Server: Regeln aus der Config im Browser nachrechnen, jeder Code im Format JT-XXXXXX gilt. */
   function demoCheck(code) {
     const dc = data.discount;
     if (!/^JT-[A-Z2-9]{6}$/.test(code)) throw new Error('Diesen Rabattcode gibt es nicht. Bitte prüf die Schreibweise.');
+    const blocked = selected.types.find((t) => qty[t.id] && (dc.notCombinableWith || []).includes(t.id));
+    if (blocked) throw new Error(`Der Rabattcode lässt sich nicht mit ${NOT_COMBINABLE[blocked.id] || blocked.label} kombinieren.`);
     const chosen = selected.types.flatMap((t) => Array(qty[t.id] || 0).fill(t));
-    if (!dc.combinableWithEarlyBird && chosen.some((t) => t.id === 'early')) throw new Error('Der Rabattcode lässt sich nicht mit Early-Bird-Tickets kombinieren.');
     let elig = chosen.filter((t) => dc.appliesTo.includes(t.id)).sort((a, b) => b.price - a.price);
     if (!elig.length) throw new Error('Der Rabattcode gilt nur für Normal- und Ermäßigt-Tickets.');
     if (dc.maxTicketsPerCode) elig = elig.slice(0, dc.maxTicketsPerCode);
-    const off = elig.reduce((s, t) => s + Math.round((t.price * dc.percent) / 100), 0);
+    const by = {};
+    let off = 0;
+    for (const t of elig) {
+      const o = Math.round((t.price * dc.percent) / 100);
+      off += o;
+      by[t.id] = by[t.id] || { type: t.id, label: t.label, count: 0, cents: 0 };
+      by[t.id].count++; by[t.id].cents += o;
+    }
     const sum = chosen.reduce((s, t) => s + t.price, 0);
-    return { code, percent: dc.percent, discountCents: off, total: sum - off };
+    return { code, percent: dc.percent, discountCents: off, total: sum - off, applied: Object.values(by), maxTickets: dc.maxTicketsPerCode || null };
   }
 
   async function applyCode(silent) {

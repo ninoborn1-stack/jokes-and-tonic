@@ -1,6 +1,12 @@
 // Zentrale Konfiguration. Alles, was Helene noch entscheiden muss, steht hier.
 // Geheimnisse (Passwörter, Zugangsdaten) kommen aus der Umgebung bzw. der Datei .env.
 
+// .env im Projektordner laden, falls vorhanden (eigener Server/VPS). Bei Render, Railway & Co.
+// kommen die Werte direkt aus den Umgebungsvariablen des Hosters, eine .env ist dort nicht nötig.
+if (!process.env.JT_NO_ENV_FILE) {
+  try { process.loadEnvFile(require('path').join(__dirname, '..', '.env')); } catch { /* keine .env vorhanden */ }
+}
+
 const env = process.env;
 
 // Termine 2027: einmal im Monat, donnerstags. Jeder Termin hat eigene Kontingente.
@@ -8,6 +14,12 @@ const env = process.env;
 const DATES = ['2027-01-07', '2027-02-11', '2027-03-04', '2027-04-01', '2027-05-13', '2027-06-03'];
 const DOORS = '18:30';
 const START = '19:30';
+
+// Rudelticket: ein Paket für mehrere Personen. Jede Person bekommt einen eigenen QR-Code.
+const GROUP = { price: 8000, seats: 4 };
+const NORMAL_PRICE = 2300;
+const groupSaving = GROUP.seats * NORMAL_PRICE - GROUP.price;
+const euroShort = (c) => `${(c / 100).toLocaleString('de-DE', { minimumFractionDigits: c % 100 ? 2 : 0 })} €`;
 
 module.exports = {
   port: Number(env.PORT || 3000),
@@ -28,31 +40,36 @@ module.exports = {
   cancelledDates: [],
 
   // Preise in Cent, Kontingente gelten pro Termin.
+  // seats = Plätze pro gekauftem Ticket (Rudelticket: 4 Plätze, 4 QR-Codes). Standard ist 1.
   ticketTypes: [
     { id: 'early', label: 'Early Bird', price: 1699, limitPerEvent: 15, note: 'Die ersten 15, danach weg' },
     { id: 'reduced', label: 'Ermäßigt', price: 1999, limitPerEvent: 15, note: 'Studierendenausweis beim Einlass vorzeigen' },
-    { id: 'normal', label: 'Normal', price: 2300, note: null },
+    { id: 'normal', label: 'Normal', price: NORMAL_PRICE, note: null },
+    {
+      id: 'group', label: 'Rudelticket', price: GROUP.price, seats: GROUP.seats, icon: 'users',
+      note: `${GROUP.seats} Tickets für ${euroShort(GROUP.price)}, ihr spart ${euroShort(groupSaving)}`,
+    },
   ],
-  // Abendkasse: nur Info auf der Seite. ⚠ Preis noch offen, bis dahin steht dort „voraussichtlich“.
-  boxOffice: { price: 2300, final: false },
+  // Abendkasse: nur Info auf der Seite. final: false zeigt „voraussichtlich“ vor dem Preis.
+  boxOffice: { price: 2500, final: true },
 
   // Newsletter-Rabatt: ein persönlicher Code pro bestätigter Anmeldung (nach dem Double-Opt-in)
   newsletterDiscount: {
     enabled: true,
     percent: 20,
     appliesTo: ['normal', 'reduced'], // Ticketarten, auf die der Rabatt gilt
-    combinableWithEarlyBird: false, // false = Bestellung mit Early Bird + Code wird abgelehnt
-    maxTicketsPerCode: null, // null = alle passenden Tickets der Bestellung, sonst z. B. 2
+    notCombinableWith: ['early', 'group'], // Bestellung mit diesen Ticketarten + Code wird abgelehnt
+    maxTicketsPerCode: 2, // Rabatt auf höchstens so viele Tickets pro Bestellung (die teuersten zuerst), null = alle
     codePrefix: 'JT',
   },
 
-  maxTicketsPerOrder: 10,
+  maxTicketsPerOrder: 10, // zählt Plätze, ein Rudelticket zählt also 4
   reservationMinutes: 15, // so lange sind Plätze während der Zahlung reserviert
   salesCloseMinutesBeforeStart: 0, // Online-Verkauf endet zum Showbeginn
 
   // Umsatzsteuer: Helene ist keine Kleinunternehmerin.
   kleinunternehmer: false,
-  // ⚠ 7 % = ermäßigter Satz für Kleinkunst-Veranstaltungen, muss der Steuerberater noch bestätigen
+  // 7 % = ermäßigter Satz für Kleinkunst-Veranstaltungen (vom Steuerberater bestätigt)
   vatRate: 7,
 
   organizer: {
@@ -73,6 +90,17 @@ module.exports = {
 
   // Zahlungsanbieter: 'mock' (Test, keine echte Zahlung), später 'stripe' / 'paypal'
   paymentProviders: (env.PAYMENT_PROVIDERS || 'mock').split(',').map((s) => s.trim()).filter(Boolean),
+  // Zugänge der Zahlungsanbieter, nur über .env. Webhook-Adressen: BASE_URL + /api/webhooks/stripe bzw. /paypal
+  stripe: {
+    secretKey: env.STRIPE_SECRET_KEY || null, // sk_test_… bzw. sk_live_…
+    webhookSecret: env.STRIPE_WEBHOOK_SECRET || null, // whsec_…
+  },
+  paypal: {
+    clientId: env.PAYPAL_CLIENT_ID || null,
+    clientSecret: env.PAYPAL_CLIENT_SECRET || null,
+    mode: env.PAYPAL_MODE === 'live' ? 'live' : 'sandbox',
+    webhookId: env.PAYPAL_WEBHOOK_ID || null,
+  },
 
   secrets: {
     adminPassword: env.ADMIN_PASSWORD || 'admin-dev',

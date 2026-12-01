@@ -1,0 +1,52 @@
+# Render-Blueprint: Render → New → Blueprint → dieses Repo wählen.
+# Geheimnisse (sync: false) fragt Render beim Anlegen ab, sie stehen nie im Repo.
+services:
+  - type: web
+    name: jokes-and-tonic
+    runtime: node
+    plan: starter # dauerhafter Speicher (Disk) gibt es nur mit bezahltem Plan
+    region: frankfurt
+    buildCommand: npm ci --omit=dev
+    startCommand: npm start
+    healthCheckPath: /healthz
+    disk:
+      name: data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: NODE_ENV
+        value: production
+      - key: DATA_DIR
+        value: /var/data
+      - key: PAYMENT_PROVIDERS
+        value: mock
+      - key: PAYPAL_MODE
+        value: sandbox
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: BASE_URL
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: SCAN_PIN
+        sync: false
+      - key: STRIPE_SECRET_KEY
+        sync: false
+      - key: STRIPE_WEBHOOK_SECRET
+        sync: false
+      - key: PAYPAL_CLIENT_ID
+        sync: false
+      - key: PAYPAL_CLIENT_SECRET
+        sync: false
+      - key: PAYPAL_WEBHOOK_ID
+        sync: false
+      - key: BREVO_API_KEY
+        sync: false
+      - key: BREVO_LIST_ID
+        sync: false
+      - key: BREVO_DOI_TEMPLATE_ID
+        sync: false
+      - key: MAIL_FROM_EMAIL
+        sync: false

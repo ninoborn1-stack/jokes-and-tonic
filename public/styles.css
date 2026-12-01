@@ -409,6 +409,8 @@ body.plain { min-height: 100vh; }
 .code-msg.ok { color: var(--ok); }
 .code-msg.bad { color: var(--bad); }
 .sum-lines li.discount { color: var(--ok); }
+.sum-lines li.discount-detail { display: block; padding: 0 0 6px; font-size: .82rem; color: var(--muted); }
+.type-row .ic { width: 18px; height: 18px; margin-right: 6px; vertical-align: -3px; color: var(--neon-soft); }
 .nl-perk { display: flex; gap: 12px; align-items: flex-start; margin: 18px 0 0; padding: 14px 16px; border: 1px dashed rgba(217, 70, 239, .6); border-radius: 12px; background: rgba(217, 70, 239, .07); max-width: 60ch; }
 .nl-perk[hidden] { display: none; }
 .nl-perk .ic { flex: none; width: 26px; height: 26px; color: var(--neon); }

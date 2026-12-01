@@ -35,7 +35,7 @@
               <div class="code">${esc(t.id)}</div>
               ${t.type === 'reduced' ? '<div style="color:#b45309;font-size:.85rem;margin-top:6px">Studierendenausweis beim Einlass vorzeigen</div>' : ''}
             </div>`).join('')}</div>
-          <p class="muted" style="margin-top:20px;font-size:.9rem">Summe ${euro(o.total)}${o.discount ? ` (Newsletter-Rabatt −${euro(o.discount)})` : ''} · Bestellung ${esc(o.id.slice(0, 8))}<br>
+          <p class="muted" style="margin-top:20px;font-size:.9rem">${(o.lines || []).map((l) => `${l.qty} × ${esc(l.label)}: ${euro(l.cents)}`).join('<br>')}<br>Summe ${euro(o.total)}${o.discount ? ` (Newsletter-Rabatt −${euro(o.discount)})` : ''} · Bestellung ${esc(o.id.slice(0, 8))}<br>
             ${esc(o.taxNote)}<br>Einlass ab 18 Jahren. Fotografieren erlaubt, Filmen nicht.<br>${esc(o.organizer)}</p>`;
       } else if (o.status === 'pending') {
         out.innerHTML = `<h1>Zahlung ausstehend</h1>${head}<p>Wir haben noch keine Zahlungsbestätigung. Das kann ein paar Sekunden dauern, die Seite aktualisiert sich gleich.</p>`;

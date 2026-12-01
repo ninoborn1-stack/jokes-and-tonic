@@ -6,7 +6,7 @@ const config = require('./src/config');
 const store = require('./src/store');
 const payments = require('./src/payments');
 const mailer = require('./src/mailer');
-const { euro, dateLong, typeLabel, escapeHtml, taxNote, organizerLine } = require('./src/format');
+const { euro, dateLong, typeLabel, escapeHtml, taxNote, organizerLine, orderLines, ticketLabels } = require('./src/format');
 
 const app = express();
 app.disable('x-powered-by');
@@ -71,7 +71,7 @@ app.get('/api/session/:role', (req, res) => res.json({ ok: hasSession(req, req.p
 
 function publicDiscount() {
   const d = config.newsletterDiscount;
-  return { enabled: d.enabled, percent: d.percent, appliesTo: d.appliesTo, combinableWithEarlyBird: d.combinableWithEarlyBird, maxTicketsPerCode: d.maxTicketsPerCode };
+  return { enabled: d.enabled, percent: d.percent, appliesTo: d.appliesTo, notCombinableWith: d.notCombinableWith || [], maxTicketsPerCode: d.maxTicketsPerCode, rules: mailer.discountRulesText(d) };
 }
 
 app.get('/api/events', (req, res) => {
@@ -134,7 +134,7 @@ app.get('/newsletter/bestaetigt/:token', async (req, res, next) => {
       body += r.code.used_at
         ? '<p class="muted">Deinen Rabattcode hast du schon eingelöst.</p>'
         : `<p>Dein persönlicher Code für ${r.code.percent} % Rabatt:</p><p class="code-box">${escapeHtml(r.code.code)}</p>
-           <p class="muted">Wir haben ihn dir auch per Mail geschickt. Gib ihn im Checkout ins Feld „Rabattcode“ ein. Gilt einmal, nicht mit Early Bird kombinierbar.</p>`;
+           <p class="muted">Wir haben ihn dir auch per Mail geschickt. Gib ihn im Checkout ins Feld „Rabattcode“ ein. ${escapeHtml(mailer.discountRulesText())}</p>`;
     }
     res.send(plainPage('Anmeldung bestätigt', body + '<a class="btn primary" href="/#tickets">Zu den Tickets</a>'));
   } catch (err) { next(err); }
@@ -163,9 +163,13 @@ app.get('/api/order/:id', (req, res) => {
     expiresAt: o.expires_at, emailSent: !!o.email_sent_at, discount: o.discount_cents || 0, discountCode: o.discount_code || null,
     taxNote: taxNote(o.total_cents), organizer: organizerLine(),
     event: { date: o.event.date, dateLong: dateLong(o.event.date), doors: o.event.doors, start: o.event.start },
-    tickets: o.status === 'paid'
-      ? o.tickets.map((t) => ({ id: t.id, type: t.type, label: typeLabel(t.type), qr: `/qr/${t.id}.png` }))
-      : o.tickets.map((t) => ({ type: t.type, label: typeLabel(t.type), price: t.price_cents })),
+    lines: orderLines(o.tickets).map((l) => ({ label: l.label, qty: l.qty, cents: l.cents })),
+    tickets: (() => {
+      const labels = ticketLabels(o.tickets);
+      return o.status === 'paid'
+        ? o.tickets.map((t, i) => ({ id: t.id, type: t.type, label: labels[i], qr: `/qr/${t.id}.png` }))
+        : o.tickets.map((t, i) => ({ type: t.type, label: labels[i], price: t.price_cents }));
+    })(),
   });
 });
 
@@ -186,14 +190,13 @@ if (config.paymentProviders.includes('mock')) {
     const o = store.getOrder(req.params.id);
     if (!o) return res.status(404).send('Bestellung nicht gefunden');
     if (o.status === 'paid') return res.redirect(`/bestellung/${o.id}`);
-    const lines = o.tickets.reduce((m, t) => { m[t.type] = (m[t.type] || 0) + 1; return m; }, {});
     res.send(`<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
       <title>Testzahlung</title><link rel="stylesheet" href="/styles.css"></head>
       <body class="plain"><main class="narrow card">
       <p class="badge warn">TESTMODUS · kein echtes Geld</p>
       <h1>Testzahlung</h1>
       <p>${escapeHtml(o.name)} · ${escapeHtml(o.email)}<br>${dateLong(o.event.date)}</p>
-      <ul>${Object.entries(lines).map(([t, n]) => `<li>${n} × ${escapeHtml(typeLabel(t))}</li>`).join('')}</ul>
+      <ul>${orderLines(o.tickets).map((l) => `<li>${l.qty} × ${escapeHtml(l.label)}</li>`).join('')}</ul>
       ${o.discount_cents ? `<p>Newsletter-Rabatt (${escapeHtml(o.discount_code)}): −${euro(o.discount_cents)}</p>` : ''}
       <p class="total">Summe: ${euro(o.total_cents)}</p>
       ${o.status !== 'pending' ? `<p class="error">Diese Bestellung ist ${o.status === 'expired' ? 'abgelaufen' : 'storniert'}.</p>` : ''}
@@ -284,6 +287,12 @@ app.get('/bestellung/:id', (req, res) => res.sendFile(pub('order.html')));
 app.get('/scan', (req, res) => res.sendFile(pub('scan.html')));
 app.get('/admin', (req, res) => res.sendFile(pub('admin.html')));
 for (const p of ['impressum', 'datenschutz', 'agb']) app.get(`/${p}`, (req, res) => res.sendFile(pub(`${p}.html`)));
+// Für den Health-Check des Hosters
+app.get('/healthz', (req, res) => {
+  try { require('./src/db').db.prepare('SELECT 1').get(); res.json({ ok: true }); }
+  catch { res.status(500).json({ ok: false }); }
+});
+
 app.use(express.static(path.join(__dirname, 'public'), { extensions: ['html'], maxAge: config.isProduction ? '1h' : 0 }));
 
 app.use((req, res) => res.status(404).sendFile(pub('404.html')));
@@ -300,9 +309,13 @@ app.use((err, req, res, _next) => {
 setInterval(() => { try { store.expireStale(); } catch (e) { console.error(e); } }, 60 * 1000).unref();
 
 if (require.main === module) {
-  if (config.isProduction && (!process.env.ADMIN_PASSWORD || !process.env.SCAN_PIN || !process.env.SESSION_SECRET)) {
-    console.error('ADMIN_PASSWORD, SCAN_PIN und SESSION_SECRET müssen in Produktion gesetzt sein (siehe .env.example).');
-    process.exit(1);
+  if (config.isProduction) {
+    const missing = ['BASE_URL', 'ADMIN_PASSWORD', 'SCAN_PIN', 'SESSION_SECRET'].filter((k) => !process.env[k]);
+    if (missing.length) {
+      console.error(`In Produktion fehlen: ${missing.join(', ')} (siehe .env.example und DEPLOY.md).`);
+      process.exit(1);
+    }
+    if (!config.baseUrl.startsWith('https://')) console.warn('Warnung: BASE_URL sollte mit https:// beginnen, sonst funktioniert der Scanner auf dem Handy nicht.');
   }
   app.listen(config.port, () => {
     console.log(`Jokes & Tonic Tickets läuft auf ${config.baseUrl}`);

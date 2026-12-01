@@ -74,7 +74,7 @@
       const $ = (s) => document.querySelector(s);
       const euro = (c) => (c / 100).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
       const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-      const labels = { early: 'Early', normal: 'Normal', reduced: 'Erm.', guest: 'Gast' };
+      const labels = { early: 'Early', normal: 'Normal', reduced: 'Erm.', group: 'Rudel (Pers.)', guest: 'Gast' };
       let current = null;
 
       const api = async (url, body) => {

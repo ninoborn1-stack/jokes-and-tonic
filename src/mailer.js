@@ -3,7 +3,7 @@ const path = require('path');
 const nodemailer = require('nodemailer');
 const QRCode = require('qrcode');
 const config = require('./config');
-const { euro, dateLong, typeLabel, escapeHtml, taxNote, organizerLine } = require('./format');
+const { euro, dateLong, escapeHtml, taxNote, organizerLine, orderLines, ticketLabels } = require('./format');
 
 // Versand über Brevo (Transaktions-Mails). Ohne BREVO_API_KEY werden Mails als .eml in data/outbox gespeichert.
 const outbox = path.join(config.dataDir, 'outbox');
@@ -17,9 +17,11 @@ function ticketMailHtml(order, { inline = true } = {}) {
   const qrSrc = (id) => (inline ? `cid:qr-${id}` : `${config.baseUrl}/qr/${id}.png`);
   const ev = order.event;
   const orderUrl = `${config.baseUrl}/bestellung/${order.id}`;
+  const labels = ticketLabels(order.tickets);
+  const lines = orderLines(order.tickets).map((l) => `${l.qty} × ${escapeHtml(l.label)}: ${euro(l.cents)}`).join('<br>');
   const rows = order.tickets.map((t, i) => `
     <tr><td style="padding:24px 0;border-top:1px dashed #5b3a8c;text-align:center">
-      <div style="font-size:13px;color:#c4b5fd;letter-spacing:2px;text-transform:uppercase">Ticket ${i + 1} von ${order.tickets.length} · ${escapeHtml(typeLabel(t.type))}</div>
+      <div style="font-size:13px;color:#c4b5fd;letter-spacing:2px;text-transform:uppercase">Ticket ${i + 1} von ${order.tickets.length} · ${escapeHtml(labels[i])}</div>
       <img src="${qrSrc(t.id)}" width="240" height="240" alt="QR-Code Ticket ${i + 1}" style="display:block;margin:12px auto;background:#fff;border-radius:12px">
       <div style="font-family:monospace;font-size:12px;color:#a78bfa">${t.id}</div>
       ${t.type === 'reduced' ? '<div style="margin-top:8px;font-size:13px;color:#fbbf24">Ermäßigt: Bitte Studierendenausweis beim Einlass vorzeigen.</div>' : ''}
@@ -43,6 +45,7 @@ function ticketMailHtml(order, { inline = true } = {}) {
     </td></tr>
     <tr><td style="padding:0 24px"><table role="presentation" width="100%">${rows}</table></td></tr>
     <tr><td style="padding:16px 24px 24px;font-size:13px;color:#c4b5fd;line-height:1.6;text-align:center">
+      ${lines}<br>
       Bestellung ${escapeHtml(order.id.slice(0, 8))} · Summe ${euro(order.total_cents)}${order.discount_cents ? ` (Newsletter-Rabatt −${euro(order.discount_cents)})` : ''}<br>
       ${escapeHtml(taxNote(order.total_cents))}<br>
       <a href="${orderUrl}" style="color:#e879f9">Tickets online ansehen</a><br><br>
@@ -60,7 +63,8 @@ function ticketMailText(order) {
     `danke für deine Bestellung bei Jokes & Tonic – ${config.event.subtitle}!`, '',
     `${dateLong(ev.date)}, Einlass ${ev.doors} Uhr, Beginn ${ev.start} Uhr`,
     `${config.event.venue}, ${config.event.address}`, '',
-    `${order.tickets.length} Ticket(s), Summe ${euro(order.total_cents)}${order.discount_cents ? ` (Newsletter-Rabatt −${euro(order.discount_cents)})` : ''}.`,
+    ...orderLines(order.tickets).map((l) => `${l.qty} × ${l.label}: ${euro(l.cents)}`),
+    `${order.tickets.length} Ticket(s) bzw. QR-Code(s), Summe ${euro(order.total_cents)}${order.discount_cents ? ` (Newsletter-Rabatt −${euro(order.discount_cents)})` : ''}.`,
     taxNote(order.total_cents),
     'Die QR-Codes hängen an dieser Mail. Online ansehen:',
     `${config.baseUrl}/bestellung/${order.id}`, '',
@@ -112,15 +116,22 @@ async function sendTickets(order) {
   });
 }
 
+/** Kurzer Regeltext zum Newsletter-Rabatt, z. B. für Mail und Bestätigungsseite. */
+function discountRulesText(dc = config.newsletterDiscount) {
+  const label = (id) => config.ticketTypes.find((t) => t.id === id)?.label || id;
+  const not = (dc.notCombinableWith || []).map((id) => (id === 'early' ? 'Early Bird' : label(id)));
+  return [
+    `Gilt für ${dc.maxTicketsPerCode ? `bis zu ${dc.maxTicketsPerCode} ` : ''}${dc.appliesTo.map(label).join('- oder ')}-Tickets pro Bestellung`,
+    'einmal einlösbar',
+    ...(not.length ? [`nicht mit ${not.join(' oder ')} kombinierbar`] : []),
+  ].join(', ') + '.';
+}
+
 /** Mail mit dem persönlichen Newsletter-Rabattcode (nach dem Double-Opt-in). */
 function sendDiscountCode({ email, code, percent }) {
   const dc = config.newsletterDiscount;
   const types = dc.appliesTo.map((id) => config.ticketTypes.find((t) => t.id === id)?.label || id).join(' und ');
-  const rules = [
-    `Gilt für ${types}-Tickets${dc.maxTicketsPerCode ? ` (bis zu ${dc.maxTicketsPerCode} Tickets)` : ''}`,
-    'einmal einlösbar',
-    ...(dc.combinableWithEarlyBird ? [] : ['nicht mit Early Bird kombinierbar']),
-  ].join(', ') + '.';
+  const rules = discountRulesText(dc);
   const url = `${config.baseUrl}/#tickets`;
   const html = `<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0;background:#0b0612;color:#f5f3ff;font-family:Helvetica,Arial,sans-serif">
   <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#0b0612"><tr><td align="center" style="padding:24px 12px">
@@ -169,4 +180,4 @@ async function startDoubleOptIn(email, confirmUrl) {
   return { demo: true };
 }
 
-module.exports = { sendTickets, sendDiscountCode, startDoubleOptIn, deliver, qrPng, qrPayload, ticketMailHtml };
+module.exports = { discountRulesText, sendTickets, sendDiscountCode, startDoubleOptIn, deliver, qrPng, qrPayload, ticketMailHtml };

@@ -14,6 +14,36 @@ function typeLabel(type) {
   return config.ticketTypes.find((t) => t.id === type)?.label || type;
 }
 
+const seatsOf = (type) => config.ticketTypes.find((t) => t.id === type)?.seats || 1;
+
+/**
+ * Belegzeilen einer Bestellung: pro Ticketart Anzahl und Betrag. Rudeltickets werden als Paket gezählt
+ * („1 × Rudelticket (4 Personen)“), obwohl jede Person einen eigenen Ticket-Eintrag mit QR-Code hat.
+ */
+function orderLines(tickets) {
+  const map = new Map();
+  for (const t of tickets) {
+    const l = map.get(t.type) || { type: t.type, seats: 0, cents: 0 };
+    l.seats++; l.cents += t.price_cents ?? t.price ?? 0;
+    map.set(t.type, l);
+  }
+  return [...map.values()].map((l) => {
+    const seats = seatsOf(l.type);
+    return { ...l, qty: Math.ceil(l.seats / seats), label: seats > 1 ? `${typeLabel(l.type)} (${seats} Personen)` : typeLabel(l.type) };
+  });
+}
+
+/** Beschriftung pro Ticket, z. B. „Rudelticket · Person 2 von 4“. */
+function ticketLabels(tickets) {
+  const seen = {};
+  return tickets.map((t) => {
+    const seats = seatsOf(t.type);
+    if (seats === 1) return typeLabel(t.type);
+    seen[t.type] = (seen[t.type] || 0) + 1;
+    return `${typeLabel(t.type)} · Person ${((seen[t.type] - 1) % seats) + 1} von ${seats}`;
+  });
+}
+
 /** Enthaltene Umsatzsteuer eines Bruttobetrags in Cent (Satz aus config.vatRate). */
 function vatCents(totalCents, rate = config.vatRate) {
   return Math.round((totalCents * rate) / (100 + rate));
@@ -32,4 +62,4 @@ function organizerLine() {
 
 const escapeHtml = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-module.exports = { euro, dateLong, typeLabel, escapeHtml, taxNote, organizerLine, vatCents };
+module.exports = { euro, dateLong, typeLabel, escapeHtml, taxNote, organizerLine, vatCents, orderLines, ticketLabels };

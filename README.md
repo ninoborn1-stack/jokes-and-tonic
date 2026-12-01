@@ -19,10 +19,11 @@ Weitere Details:
 
 - **60 Plätze pro Abend.** Online, Gästeliste und Abendkasse (Zähler im Scanner) zählen zusammen. Überverkauf ist ausgeschlossen.
 - **Reservierung:** Während der Zahlung sind die Plätze 15 Minuten reserviert, danach werden sie wieder frei.
-- **Preise pro Termin:** Early Bird 16,99 € (die ersten 15), Ermäßigt 19,99 € (max. 15, Studierendenausweis), Normal 23,00 €. Abendkasse voraussichtlich 23 € (nur Info). Alles in `src/config.js`.
+- **Preise pro Termin:** Early Bird 16,99 € (die ersten 15), Ermäßigt 19,99 € (max. 15, Studierendenausweis), Normal 23,00 €, Rudelticket 80,00 € für 4 Personen. Abendkasse 25,00 € (nur Info). Alles in `src/config.js`.
+- **Rudelticket:** belegt 4 Plätze im Kontingent von 60, erzeugt 4 QR-Codes (einer pro Person), nur buchbar, solange 4 Plätze frei sind, nicht mit Rabattcode kombinierbar. Belege zeigen „1 × Rudelticket (4 Personen)“ mit USt.
 - **Ermäßigt:** Der Scanner zeigt beim Einlass „Studierendenausweis prüfen!“.
 - **Umsatzsteuer:** Belege und Ticket-Mail zeigen „inkl. 7 % USt.“ mit Betrag (`vatRate` in `src/config.js`).
-- **Newsletter-Rabatt:** Nach dem Double-Opt-in bekommt jede E-Mail-Adresse einen persönlichen Code (20 %, einmal einlösbar, Normal und Ermäßigt, nicht mit Early Bird). Regeln in `newsletterDiscount` in `src/config.js`, Codefeld im Checkout.
+- **Newsletter-Rabatt:** Nach dem Double-Opt-in bekommt jede E-Mail-Adresse einen persönlichen Code (20 %, einmal einlösbar, für max. 2 Normal- oder Ermäßigt-Tickets pro Bestellung, nicht mit Early Bird oder Rudelticket). Der Checkout zeigt, auf welche Tickets der Rabatt angerechnet wurde. Regeln in `newsletterDiscount` in `src/config.js`, Codefeld im Checkout.
 - **Tickets** sind nicht personalisiert, jeder QR-Code gilt genau einmal. Ein Fehlscan lässt sich im Scanner rückgängig machen.
 - **Mail:** Über Brevo (Transaktions-Mails), Absender „Jokes & Tonic“, Antworten an Helenes Gmail. Pro Ticket ein QR-Code als PNG-Anhang. Ohne `BREVO_API_KEY` landen alle Mails (Tickets, Bestätigung, Rabattcode) als `.eml` in `data/outbox/`.
 
@@ -62,24 +63,17 @@ GitHub Pages kann keinen Server ausführen. Deshalb gilt für die Vorschau:
 - Bestellen ist **deaktiviert**, es erscheint nur ein Hinweis.
 - Scanner, Admin und Ticket-Mails gibt es nur mit dem echten Server.
 
-## Online stellen (Subdomain)
+## Online stellen
 
-Es braucht einen Node-Hoster mit **dauerhaftem Speicher** für die Datenbank (`data/tickets.db`), z. B. Render, Railway, Fly.io oder einen kleinen VPS mit HTTPS.
-
-1. `.env` anlegen: `NODE_ENV=production`, `BASE_URL`, eigenes `ADMIN_PASSWORD`, `SCAN_PIN`, `SESSION_SECRET`, Brevo-Werte (`BREVO_API_KEY`, `BREVO_LIST_ID`, `BREVO_DOI_TEMPLATE_ID`, `MAIL_FROM_EMAIL`).
-2. `npm install --omit=dev`, dann `npm start`.
-3. Subdomain per CNAME auf den Hoster zeigen lassen.
-
-**HTTPS ist Pflicht**, sonst darf der Handy-Browser die Kamera für den Scanner nicht nutzen.
+Siehe [`DEPLOY.md`](DEPLOY.md): Anforderungen, Schritt-für-Schritt für Render (`render.yaml` liegt bei) und was ein eigener Hoster können muss. Domain und Basis-URL kommen nur aus `.env` (`BASE_URL`). Backup: `npm run backup`.
 
 ## Noch offen
 
 **Von Helene**
 
-1. Abendkassen-Preis bestätigen (eingetragen: 23 €, auf der Seite „voraussichtlich“).
-2. Steuerberater: 7 % USt für die Tickets bestätigen.
-3. Brevo-Konto anlegen (API-Key, Newsletter-Liste, Double-Opt-in-Vorlage), Absenderadresse bestätigen.
-4. PayPal- und Stripe-Zugänge. Die Schnittstelle steht schon in `src/payments.js`.
+1. Hosting/Domain klären (eigener Hoster oder Render).
+2. Brevo-Konto anlegen (API-Key, Newsletter-Liste, Double-Opt-in-Vorlage), Absenderadresse bestätigen.
+3. PayPal- und Stripe-Zugänge. Die Schnittstelle steht schon in `src/payments.js`.
 
 **Technik**
 

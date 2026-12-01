@@ -7,6 +7,7 @@ const path = require('path');
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'jt-test-'));
 process.env.DATA_DIR = tmp;
+process.env.JT_NO_ENV_FILE = '1';
 process.env.ADMIN_PASSWORD = 'adminpw';
 process.env.SCAN_PIN = '9999';
 process.env.PORT = '0';
@@ -186,12 +187,16 @@ test('Login-Bremse nach 5 Fehlversuchen', async () => {
   assert.equal((await post('/api/login/admin', { secret: 'adminpw' })).status, 429);
 });
 
-test('Preise aus der Config: Early Bird 16,99, Ermäßigt 19,99, Normal 23,00, Abendkasse 23 (Info)', async () => {
+test('Preise aus der Config: Early Bird 16,99, Ermäßigt 19,99, Normal 23,00, Rudel 80,00, Abendkasse 25 (final)', async () => {
   const d = await (await fetch(`${base}/api/events`)).json();
   const price = Object.fromEntries(d.events[0].types.map((t) => [t.id, t.price]));
-  assert.deepEqual(price, { early: 1699, reduced: 1999, normal: 2300 });
-  assert.equal(d.boxOffice.price, 2300);
-  assert.equal(d.boxOffice.final, false);
+  assert.deepEqual(price, { early: 1699, reduced: 1999, normal: 2300, group: 8000 });
+  const group = d.events[0].types.find((t) => t.id === 'group');
+  assert.equal(group.seats, 4);
+  assert.equal(group.icon, 'users');
+  assert.equal(group.note, '4 Tickets für 80 €, ihr spart 12 €');
+  assert.equal(d.boxOffice.price, 2500);
+  assert.equal(d.boxOffice.final, true);
   assert.equal(d.discount.percent, 20);
   assert.equal(d.events.length, 6);
 });
@@ -291,10 +296,81 @@ test('Rabatt-Regeln sind in der Config änderbar', () => {
     dc.maxTicketsPerCode = 1;
     let p = store.priceOrder([{ type: 'normal', qty: 3 }], code);
     assert.equal(p.discountCents, 460);
-    dc.maxTicketsPerCode = null; dc.combinableWithEarlyBird = true;
+    dc.maxTicketsPerCode = null; dc.notCombinableWith = ['group'];
     p = store.priceOrder([{ type: 'normal', qty: 1 }, { type: 'early', qty: 1 }], code);
     assert.equal(p.discountCents, 460); // Early Bird selbst bleibt unrabattiert
     dc.appliesTo = ['normal'];
     assert.throws(() => store.priceOrder([{ type: 'reduced', qty: 1 }], code), /gilt nur für Normal/);
   } finally { Object.assign(dc, saved); }
+});
+
+test('Newsletter-Rabatt gilt für max. 2 Tickets, die teuersten zuerst', () => {
+  const code = store.confirmSignup(store.createSignup('zwei@example.com').token).code.code;
+  let p = store.priceOrder([{ type: 'normal', qty: 3 }], code);
+  assert.equal(p.discountCents, 2 * 460);
+  assert.equal(p.total, 3 * 2300 - 920);
+  assert.deepEqual(p.applied.map((a) => [a.type, a.count]), [['normal', 2]]);
+  assert.deepEqual(p.tickets.map((t) => t.price), [1840, 1840, 2300]);
+  p = store.priceOrder([{ type: 'reduced', qty: 2 }, { type: 'normal', qty: 1 }], code);
+  assert.equal(p.discountCents, 460 + 400); // Normal + ein Ermäßigt, das zweite Ermäßigt voll
+  assert.deepEqual(p.applied.map((a) => [a.type, a.count]).sort(), [['normal', 1], ['reduced', 1]]);
+});
+
+test('Rudelticket: 80 € für 4, belegt 4 Plätze, 4 QR-Codes, USt korrekt', async () => {
+  const { orderLines, ticketLabels, taxNote } = require('../src/format');
+  const mailer = require('../src/mailer');
+  const ev = '2027-06-03'; // nach dem Kontingent-Test sind hier noch 30 Plätze frei
+  const before = store.publicEvent(store.getEvent(ev));
+  assert.equal(before.remaining, 30);
+  assert.equal(before.types.find((t) => t.id === 'group').remaining, 7); // 30 Plätze → 7 Rudeltickets
+
+  const o = store.createOrder({ ...buyer, eventId: ev, items: { group: 2 } });
+  assert.equal(o.total_cents, 16000);
+  assert.equal(o.tickets.length, 8);
+  assert.deepEqual(o.tickets.map((t) => t.price_cents), Array(8).fill(2000));
+  store.markPaid(o.id);
+  const paid = store.getOrder(o.id);
+  assert.equal(new Set(paid.tickets.map((t) => t.id)).size, 8); // jede Person eigener QR-Code
+  assert.equal(store.publicEvent(store.getEvent(ev)).remaining, 22);
+
+  // Beleg: als Paket gezählt, USt aus 80 €
+  assert.deepEqual(orderLines(paid.tickets).map((l) => [l.qty, l.label, l.cents]), [[2, 'Rudelticket (4 Personen)', 16000]]);
+  assert.equal(ticketLabels(paid.tickets)[3], 'Rudelticket · Person 4 von 4');
+  assert.equal(taxNote(8000), 'Gesamtbetrag inkl. 7 % USt.: 5,23 €');
+  const html = mailer.ticketMailHtml(paid);
+  assert.match(html, /2 × Rudelticket \(4 Personen\): 160,00/);
+  assert.match(html, /inkl\. 7 % USt\.: 10,47/);
+  assert.equal((html.match(/cid:qr-/g) || []).length, 8);
+  const api = await (await fetch(`${base}/api/order/${o.id}`)).json();
+  assert.equal(api.tickets.length, 8);
+  assert.equal(api.lines[0].qty, 2);
+
+  // max. 10 Plätze pro Bestellung: 3 Rudeltickets = 12 Plätze
+  assert.throws(() => store.createOrder({ ...buyer, eventId: ev, items: { group: 3 } }), /Maximal 10 Plätze/);
+});
+
+test('Rudelticket ist ausverkauft, wenn weniger als 4 Plätze frei sind', () => {
+  const ev = '2027-06-03'; // 22 frei
+  store.markPaid(store.createOrder({ ...buyer, eventId: ev, items: { normal: 10 } }).id);
+  store.markPaid(store.createOrder({ ...buyer, eventId: ev, items: { normal: 8 } }).id);
+  let pe = store.publicEvent(store.getEvent(ev));
+  assert.equal(pe.remaining, 4);
+  assert.equal(pe.types.find((t) => t.id === 'group').remaining, 1);
+  store.markPaid(store.createOrder({ ...buyer, eventId: ev, items: { normal: 1 } }).id);
+  pe = store.publicEvent(store.getEvent(ev));
+  assert.equal(pe.remaining, 3);
+  assert.equal(pe.types.find((t) => t.id === 'group').remaining, 0);
+  assert.equal(pe.types.find((t) => t.id === 'normal').remaining, 3);
+  assert.equal(pe.soldOut, false);
+  assert.throws(() => store.createOrder({ ...buyer, eventId: ev, items: { group: 1 } }), /nur, solange noch 4 Plätze frei/);
+});
+
+test('Rudelticket ist nicht mit dem Rabattcode kombinierbar', async () => {
+  const code = store.confirmSignup(store.createSignup('rudel@example.com').token).code.code;
+  assert.throws(() => store.priceOrder([{ type: 'group', qty: 1 }], code), /nicht mit dem Rudelticket/);
+  assert.throws(() => store.priceOrder([{ type: 'group', qty: 1 }, { type: 'normal', qty: 1 }], code), /nicht mit dem Rudelticket/);
+  const r = await post('/api/discount/check', { code, items: { group: 1 } });
+  assert.equal(r.status, 400);
+  assert.throws(() => store.createOrder({ ...buyer, eventId: '2027-02-11', items: { group: 1 }, discountCode: code }), /Rudelticket/);
+  assert.equal(db.prepare('SELECT used_at FROM discount_codes WHERE code = ?').get(code).used_at, null);
 });

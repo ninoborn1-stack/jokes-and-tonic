@@ -26,7 +26,8 @@ const events = config.events.slice(0, 6).map((ev, i) => {
     remaining, capacity: config.event.capacity, soldOut: remaining === 0,
     types: config.ticketTypes.map((t) => ({
       id: t.id, label: t.label, price: t.price, note: t.note, limit: t.limitPerEvent || null,
-      remaining: t.limitPerEvent ? Math.min(remaining, t.limitPerEvent - (typeSold[t.id]?.[i] || 0)) : remaining,
+      seats: t.seats || 1, icon: t.icon || null,
+      remaining: Math.floor((t.limitPerEvent ? Math.min(remaining, t.limitPerEvent - (typeSold[t.id]?.[i] || 0)) : remaining) / (t.seats || 1)),
     })),
   };
 });
@@ -37,7 +38,7 @@ fs.writeFileSync(path.join(out, 'demo-events.json'), JSON.stringify({
   maxTicketsPerOrder: config.maxTicketsPerOrder,
   kleinunternehmer: config.kleinunternehmer,
   vatRate: config.vatRate,
-  discount: (({ enabled, percent, appliesTo, combinableWithEarlyBird, maxTicketsPerCode }) => ({ enabled, percent, appliesTo, combinableWithEarlyBird, maxTicketsPerCode }))(config.newsletterDiscount),
+  discount: (({ enabled, percent, appliesTo, notCombinableWith, maxTicketsPerCode }) => ({ enabled, percent, appliesTo, notCombinableWith, maxTicketsPerCode }))(config.newsletterDiscount),
   payments: [{ id: 'paypal', label: 'PayPal' }, { id: 'stripe', label: 'Kreditkarte, Apple Pay, Google Pay' }],
   events,
 }, null, 2));

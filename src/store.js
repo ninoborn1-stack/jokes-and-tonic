@@ -6,6 +6,8 @@ const { typeLabel } = require('./format');
 const nowIso = () => new Date().toISOString();
 const newId = (bytes = 12) => crypto.randomBytes(bytes).toString('base64url');
 const typeById = Object.fromEntries(config.ticketTypes.map((t) => [t.id, t]));
+/** Plätze pro gekauftem Ticket (Rudelticket: 4). */
+const seatsOf = (type) => typeById[type]?.seats || 1;
 
 class UserError extends Error {
   constructor(message, status = 400) { super(message); this.status = status; }
@@ -36,9 +38,14 @@ function availability(ev) {
   const sold = occupied(ev.id) + ev.door_sales;
   const remaining = Math.max(0, config.event.capacity - sold);
   const types = config.ticketTypes.map((t) => {
+    const seats = t.seats || 1;
     let left = remaining;
     if (t.limitPerEvent) left = Math.min(left, Math.max(0, t.limitPerEvent - occupied(ev.id, t.id)));
-    return { id: t.id, label: t.label, price: t.price, note: t.note, limit: t.limitPerEvent || null, remaining: left };
+    // remaining zählt hier gekaufte Tickets: ein Rudelticket braucht 4 freie Plätze
+    return {
+      id: t.id, label: t.label, price: t.price, note: t.note, limit: t.limitPerEvent || null,
+      seats, icon: t.icon || null, remaining: Math.floor(left / seats),
+    };
   });
   return { remaining, capacity: config.event.capacity, soldOut: remaining === 0, types };
 }
@@ -71,17 +78,26 @@ function newCode() {
 }
 
 const listLabels = (ids) => ids.map((id) => typeById[id]?.label || id).join(' und ');
+const NOT_COMBINABLE_TEXT = { early: 'Early-Bird-Tickets', group: 'dem Rudelticket' };
 
 /**
  * Rechnet die Preise einer Ticketauswahl aus, optional mit Rabattcode.
  * Liefert pro Ticket den Endpreis, damit Umsatz und Belege stimmen. Wirft UserError bei ungültigem Code.
  */
 function priceOrder(wanted, codeRaw) {
+  // Ein Ticket-Eintrag pro Platz. Beim Rudelticket wird der Paketpreis auf die Plätze verteilt (80 € → 4 × 20 €).
   const tickets = [];
-  for (const w of wanted) for (let i = 0; i < w.qty; i++) tickets.push({ type: w.type, price: typeById[w.type].price });
+  for (const w of wanted) {
+    const { price } = typeById[w.type];
+    const seats = seatsOf(w.type);
+    const base = Math.floor(price / seats);
+    for (let i = 0; i < w.qty; i++) {
+      for (let k = 0; k < seats; k++) tickets.push({ type: w.type, price: base + (k === 0 ? price - base * seats : 0) });
+    }
+  }
   const subtotal = tickets.reduce((s, t) => s + t.price, 0);
   const code = normCode(codeRaw);
-  if (!code) return { tickets, subtotal, discountCents: 0, total: subtotal, code: null, percent: 0 };
+  if (!code) return { tickets, subtotal, discountCents: 0, total: subtotal, code: null, percent: 0, applied: [] };
 
   if (!DC.enabled) throw new UserError('Rabattcodes sind gerade nicht aktiv.');
   const row = db.prepare('SELECT * FROM discount_codes WHERE code = ?').get(code);
@@ -89,19 +105,26 @@ function priceOrder(wanted, codeRaw) {
   if (row.used_at) throw new UserError('Dieser Rabattcode wurde schon eingelöst.');
   const busy = db.prepare(`SELECT 1 FROM orders WHERE discount_code = ? AND status = 'pending' AND expires_at > ?`).get(code, nowIso());
   if (busy) throw new UserError(`Dieser Rabattcode steckt gerade in einer offenen Bestellung. Versuch es in ${config.reservationMinutes} Minuten noch einmal.`, 409);
-  if (!DC.combinableWithEarlyBird && wanted.some((w) => w.type === 'early')) {
-    throw new UserError('Der Rabattcode lässt sich nicht mit Early-Bird-Tickets kombinieren.');
+  const blocked = wanted.find((w) => (DC.notCombinableWith || []).includes(w.type));
+  if (blocked) {
+    throw new UserError(`Der Rabattcode lässt sich nicht mit ${NOT_COMBINABLE_TEXT[blocked.type] || typeById[blocked.type].label} kombinieren.`);
   }
   let eligible = tickets.filter((t) => DC.appliesTo.includes(t.type)).sort((a, b) => b.price - a.price);
   if (!eligible.length) throw new UserError(`Der Rabattcode gilt nur für ${listLabels(DC.appliesTo)}.`);
   if (DC.maxTicketsPerCode) eligible = eligible.slice(0, DC.maxTicketsPerCode);
   let discountCents = 0;
+  const byType = {};
   for (const t of eligible) {
     const off = Math.round((t.price * row.percent) / 100);
     t.price -= off;
+    t.discounted = true;
     discountCents += off;
+    byType[t.type] = byType[t.type] || { type: t.type, label: typeById[t.type].label, count: 0, cents: 0 };
+    byType[t.type].count++;
+    byType[t.type].cents += off;
   }
-  return { tickets, subtotal, discountCents, total: subtotal - discountCents, code, percent: row.percent };
+  // applied: auf welche Tickets der Rabatt angerechnet wurde (für die Anzeige im Checkout)
+  return { tickets, subtotal, discountCents, total: subtotal - discountCents, code, percent: row.percent, applied: Object.values(byType) };
 }
 
 function parseItems(items) {
@@ -121,7 +144,7 @@ function checkDiscount(code, items) {
   if (!wanted.length) throw new UserError('Bitte wähle zuerst deine Tickets.');
   const p = priceOrder(wanted, code);
   if (!p.code) throw new UserError('Bitte gib einen Rabattcode ein.');
-  return { code: p.code, percent: p.percent, discountCents: p.discountCents, total: p.total };
+  return { code: p.code, percent: p.percent, discountCents: p.discountCents, total: p.total, applied: p.applied, maxTickets: DC.maxTicketsPerCode || null };
 }
 
 /** Newsletter-Anmeldung vormerken. Der Token kommt in den Bestätigungslink. */
@@ -171,23 +194,29 @@ function createOrder({ eventId, items, name, email, provider, discountCode }) {
   if (!config.paymentProviders.includes(provider)) throw new UserError('Unbekannte Zahlungsart.');
 
   const wanted = parseItems(items);
-  const total = wanted.reduce((s, w) => s + w.qty, 0);
+  const total = wanted.reduce((s, w) => s + w.qty * seatsOf(w.type), 0); // in Plätzen
   if (total === 0) throw new UserError('Bitte wähle mindestens ein Ticket.');
-  if (total > config.maxTicketsPerOrder) throw new UserError(`Maximal ${config.maxTicketsPerOrder} Tickets pro Bestellung.`);
+  if (total > config.maxTicketsPerOrder) {
+    throw new UserError(`Maximal ${config.maxTicketsPerOrder} Plätze pro Bestellung${wanted.some((w) => seatsOf(w.type) > 1) ? ' (ein Rudelticket zählt 4)' : ''}.`);
+  }
 
   return tx(() => {
     const ev = getEvent(eventId);
     if (!ev) throw new UserError('Termin nicht gefunden.', 404);
     if (!salesOpen(ev)) throw new UserError('Für diesen Termin ist der Online-Verkauf beendet.');
     const av = availability(ev);
-    if (total > av.remaining) {
-      throw new UserError(av.remaining === 0 ? 'Leider ausverkauft.' : `Es sind nur noch ${av.remaining} Plätze frei.`, 409);
-    }
+    if (av.remaining === 0) throw new UserError('Leider ausverkauft.', 409);
     for (const w of wanted) {
       const t = av.types.find((x) => x.id === w.type);
+      if (!t.limit && t.seats === 1) continue; // ohne eigenes Kontingent zählt nur die Platzprüfung unten
       if (w.qty > t.remaining) {
+        if (t.remaining === 0 && t.seats > 1) throw new UserError(`${t.label} gibt es nur, solange noch ${t.seats} Plätze frei sind.`, 409);
         throw new UserError(t.remaining === 0 ? `${t.label} ist vergriffen.` : `${t.label}: nur noch ${t.remaining} verfügbar.`, 409);
       }
+    }
+    // erst pro Ticketart prüfen (klarere Meldung beim Rudelticket), dann die Plätze insgesamt
+    if (total > av.remaining) {
+      throw new UserError(`Es sind nur noch ${av.remaining} Plätze frei.`, 409);
     }
 
     const pricing = priceOrder(wanted, discountCode);
@@ -343,7 +372,7 @@ function allEvents() {
 }
 
 module.exports = {
-  UserError, typeById, getEvent, publicEvent, upcomingEvents, createOrder, getOrder, markPaid,
+  UserError, typeById, seatsOf, getEvent, publicEvent, upcomingEvents, createOrder, getOrder, markPaid,
   cancelPending, expireStale, markEmailSent, checkIn, undoCheckIn, eventStats, adjustDoorSales,
   createGuestTickets, listOrders, allEvents, priceOrder, checkDiscount, createSignup, confirmSignup, markCodeSent,
 };
