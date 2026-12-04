@@ -18,6 +18,9 @@
     history.replaceState(null, '', location.pathname + '#tickets');
   }
 
+  // Mit „Zurück“ von der Bezahlseite: Seite frisch laden, sonst bleibt der Button gesperrt
+  addEventListener('pageshow', (e) => { if (e.persisted) location.reload(); });
+
   async function load(keepSelection) {
     let res = await fetch('api/events').catch(() => null);
     if (!res || !res.ok || !(res.headers.get('content-type') || '').includes('json')) {
@@ -52,7 +55,10 @@
     $('#code-field').hidden = !dc.enabled;
     document.querySelectorAll('.nl-perk').forEach((el) => { el.hidden = !dc.enabled; });
 
+    const tm = $('#test-mode');
+    tm.hidden = !data.testMode;
     const box = $('#pay-options');
+    box.hidden = !data.payments.length;
     if (!box.dataset.done) {
       box.dataset.done = '1';
       data.payments.forEach((p, i) => {
@@ -214,8 +220,9 @@
       total = discount.total;
     }
     $('#sum-total').textContent = euro(total);
-    const can = !!selected && selected.salesOpen && totalQty() > 0;
+    const can = !!selected && selected.salesOpen && totalQty() > 0 && data.payments.length > 0;
     $('#buy').disabled = !can;
+    $('#buy').textContent = data.payments.length ? 'Zahlungspflichtig bestellen' : 'Online-Verkauf startet bald';
   }
 
   $('#checkout').addEventListener('submit', async (e) => {
@@ -226,7 +233,7 @@
     if (!f.name.value.trim()) { err.textContent = 'Bitte gib deinen Namen an.'; f.name.focus(); return; }
     if (!f.email.checkValidity() || !f.email.value) { err.textContent = 'Bitte gib eine gültige E-Mail-Adresse an.'; f.email.focus(); return; }
     if (!f.acceptTerms.checked) { err.textContent = 'Bitte bestätige die AGB.'; return; }
-    if (demo) { err.textContent = 'Vorschau: Hier geht es später zur Zahlung (PayPal oder Karte). In dieser Demo wird nichts gekauft.'; return; }
+    if (demo) { err.textContent = 'Vorschau: Hier geht es später zur Bezahlseite von Stripe. In dieser Demo wird nichts gekauft.'; return; }
     const btn = $('#buy');
     btn.disabled = true; btn.textContent = 'Einen Moment …';
     try {

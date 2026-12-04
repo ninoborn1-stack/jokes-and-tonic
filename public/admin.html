@@ -97,6 +97,8 @@
         $('#app').hidden = false;
         const w = [];
         if (d.payments.includes('mock')) w.push('Testmodus: Es wird kein echtes Geld eingezogen (Zahlungsart „mock“ aktiv).');
+        if (d.stripeTest) w.push('Stripe-Testmodus: Es fließt kein echtes Geld. Bestellungen hier sind Testdaten.');
+        if (!d.paymentsReady) w.push('Online-Verkauf geschlossen: Es fehlen Stripe-Zugänge.');
         if (!d.mail) w.push('Kein Brevo-Zugang eingerichtet: Ticket-Mails werden nur als Datei in data/outbox gespeichert.');
         $('#warnings').innerHTML = w.map((x) => `<p class="notice">${esc(x)}</p>`).join('');
         $('#events').innerHTML = d.events.map((e) => `<tr data-id="${e.id}" class="${e.id === current ? 'sel' : ''}">
@@ -116,9 +118,16 @@
         $('#orders').innerHTML = list.length ? list.map((o) => `<tr>
           <td>${esc(o.name)}${o.note ? `<div class="error" style="font-size:.8rem">${esc(o.note)}</div>` : ''}</td>
           <td>${esc(o.email)}</td><td class="num">${o.qty}</td><td class="num">${o.checkedIn}</td><td class="num">${euro(o.total)}</td>
-          <td>${o.status === 'paid' ? `<span class="badge">${o.provider === 'guest' ? 'Gast' : 'bezahlt'}</span>` : '<span class="badge warn">reserviert</span>'}${o.status === 'paid' && !o.emailSent && o.email ? ' <span class="badge bad">Mail fehlt</span>' : ''}</td>
-          <td>${o.status === 'paid' && o.email ? `<button class="btn small" data-resend="${o.id}">Mail erneut</button>` : ''} <a class="btn small ghost" href="/bestellung/${o.id}" target="_blank">Tickets</a></td></tr>`).join('')
+          <td>${o.status === 'paid' ? `<span class="badge">${o.provider === 'guest' ? 'Gast' : 'bezahlt'}</span>` : o.status === 'refunded' ? '<span class="badge bad">erstattet</span>' : '<span class="badge warn">reserviert</span>'}${o.status === 'paid' && !o.emailSent && o.email ? ' <span class="badge bad">Mail fehlt</span>' : ''}</td>
+          <td>${o.status === 'paid' && o.email ? `<button class="btn small" data-resend="${o.id}">Mail erneut</button>` : ''} <a class="btn small ghost" href="/bestellung/${o.id}" target="_blank">Tickets</a>${o.status === 'paid' && o.provider === 'stripe' ? ` <button class="btn small" data-refund="${o.id}">Erstatten</button>` : ''}</td></tr>`).join('')
           : '<tr><td colspan="7" class="muted">Noch keine Bestellungen.</td></tr>';
+        document.querySelectorAll('[data-refund]').forEach((b) => b.onclick = async () => {
+          const o = list.find((x) => x.id === b.dataset.refund);
+          const used = o.checkedIn ? `\n\nAchtung: ${o.checkedIn} davon schon am Einlass gescannt.` : '';
+          if (!confirm(`${euro(o.total)} an ${o.name} erstatten?\n\n${o.qty} Ticket(s) werden sofort ungültig. Das lässt sich nicht rückgängig machen.${used}`)) return;
+          b.disabled = true; b.textContent = 'Einen Moment …';
+          try { await api(`/api/admin/refund/${o.id}`, {}); load(); } catch (e) { alert(e.message); b.disabled = false; b.textContent = 'Erstatten'; }
+        });
         document.querySelectorAll('[data-resend]').forEach((b) => b.onclick = async () => {
           b.disabled = true;
           try { await api(`/api/admin/resend/${b.dataset.resend}`, {}); b.textContent = 'Gesendet ✓'; } catch (e) { alert(e.message); b.disabled = false; }

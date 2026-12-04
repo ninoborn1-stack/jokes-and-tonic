@@ -1,13 +1,16 @@
 // Zentrale Konfiguration. Alles, was Helene noch entscheiden muss, steht hier.
 // Geheimnisse (Passwörter, Zugangsdaten) kommen aus der Umgebung bzw. der Datei .env.
 
-// .env im Projektordner laden, falls vorhanden (eigener Server/VPS). Bei Render, Railway & Co.
-// kommen die Werte direkt aus den Umgebungsvariablen des Hosters, eine .env ist dort nicht nötig.
-if (!process.env.JT_NO_ENV_FILE) {
-  try { process.loadEnvFile(require('path').join(__dirname, '..', '.env')); } catch { /* keine .env vorhanden */ }
-}
+// Eigener Server: Werte aus der Datei .env. Render & Co. liefern sie direkt als Umgebungsvariablen.
+require('./env').load();
 
 const env = process.env;
+const path = require('path');
+
+// Auf Render gilt immer Produktion, auch wenn NODE_ENV dort einmal fehlt.
+const isProduction = env.NODE_ENV === 'production' || env.RENDER === 'true';
+const dataDir = env.DATA_DIR || path.join(__dirname, '..', 'data');
+const stripeTestMode = /^(sk|rk)_test_/.test(env.STRIPE_SECRET_KEY || '');
 
 // Termine 2027: einmal im Monat, donnerstags. Jeder Termin hat eigene Kontingente.
 // Neue Termine einfach unten anhängen (Format JJJJ-MM-TT).
@@ -23,8 +26,11 @@ const euroShort = (c) => `${(c / 100).toLocaleString('de-DE', { minimumFractionD
 
 module.exports = {
   port: Number(env.PORT || 3000),
-  baseUrl: (env.BASE_URL || `http://localhost:${env.PORT || 3000}`).replace(/\/$/, ''),
-  dataDir: env.DATA_DIR || require('path').join(__dirname, '..', 'data'),
+  // Ohne BASE_URL gilt auf Render die onrender.com-Adresse (zum Testen, bis die Domain steht).
+  baseUrl: (env.BASE_URL || env.RENDER_EXTERNAL_URL || `http://localhost:${env.PORT || 3000}`).replace(/\/$/, ''),
+  dataDir,
+  // Testkäufe liegen in einer eigenen Datenbank. Mit dem Live-Schlüssel startet der Verkauf dadurch bei null.
+  dbFile: env.DB_FILE || path.join(dataDir, stripeTestMode ? 'tickets-test.db' : 'tickets.db'),
 
   event: {
     name: 'Jokes & Tonic',
@@ -64,7 +70,7 @@ module.exports = {
   },
 
   maxTicketsPerOrder: 10, // zählt Plätze, ein Rudelticket zählt also 4
-  reservationMinutes: 15, // so lange sind Plätze während der Zahlung reserviert
+  reservationMinutes: 30, // so lange sind Plätze während der Zahlung reserviert (Stripe: mindestens 30)
   salesCloseMinutesBeforeStart: 0, // Online-Verkauf endet zum Showbeginn
 
   // Umsatzsteuer: Helene ist keine Kleinunternehmerin.
@@ -88,11 +94,14 @@ module.exports = {
     spotifind: 'https://spotifind.de/jokes-tonic-paderborn',
   },
 
-  // Zahlungsanbieter: 'mock' (Test, keine echte Zahlung), später 'stripe' / 'paypal'
-  paymentProviders: (env.PAYMENT_PROVIDERS || 'mock').split(',').map((s) => s.trim()).filter(Boolean),
-  // Zugänge der Zahlungsanbieter, nur über .env. Webhook-Adressen: BASE_URL + /api/webhooks/stripe bzw. /paypal
+  // Zahlungsanbieter: 'stripe' oder nur lokal 'mock' (Testzahlung). In Produktion gibt es keinen Standardwert,
+  // ohne gültigen Eintrag startet der Server dort nicht (src/startup.js).
+  paymentProviders: (env.PAYMENT_PROVIDERS || (isProduction ? '' : 'mock')).split(',').map((s) => s.trim().toLowerCase()).filter(Boolean),
   stripe: {
-    secretKey: env.STRIPE_SECRET_KEY || null, // sk_test_… bzw. sk_live_…
+    secretKey: env.STRIPE_SECRET_KEY || null, // Test- oder Live-Schlüssel
+    testMode: stripeTestMode,
+    // 'card' enthält Apple Pay und Google Pay. Weitere hier ergänzen, z. B. 'klarna', und im Stripe-Dashboard aktivieren.
+    paymentMethods: ['card'],
     webhookSecret: env.STRIPE_WEBHOOK_SECRET || null, // whsec_…
   },
   paypal: {
@@ -122,5 +131,5 @@ module.exports = {
     replyTo: 'comedyhelenevontroja@gmail.com',
   },
 
-  isProduction: env.NODE_ENV === 'production',
+  isProduction,
 };

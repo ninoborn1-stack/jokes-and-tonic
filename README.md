@@ -2,23 +2,23 @@
 
 Ticketverkauf für **Jokes & Tonic – Paderborn unfiltered** (KamPBar, einmal im Monat donnerstags, Termine 2027: 07.01., 11.02., 04.03., 01.04., 13.05., 03.06.).
 
-**Stand:** Die Seite funktioniert komplett, aber nur mit **Testzahlung**. Es wird noch kein echtes Geld eingezogen. Stripe und PayPal kommen zum Schluss dazu.
+**Stand:** Bezahlt wird über **Stripe Checkout**. Lokal läuft stattdessen eine Testzahlung. Der Weg zum Livegang auf jokesandtonic.de steht in [`DEPLOY.md`](DEPLOY.md).
 
 ## Was die Seite kann
 
 | Bereich | Adresse | Funktion |
 |---|---|---|
 | Startseite | `/` | Termine (nächste 6), Ticketarten, Restplätze, ausverkauft-Anzeige, Bestellung |
-| Testzahlung | `/pay/mock/…` | simuliert eine erfolgreiche oder abgebrochene Zahlung |
+| Testzahlung | `/pay/mock/…` | nur lokal: simuliert eine erfolgreiche oder abgebrochene Zahlung |
 | Bestellung | `/bestellung/<id>` | Tickets mit QR-Codes (Link steht auch in der Mail) |
-| Einlass | `/scan` | Handy-Kamera scannt QR, zeigt **Gültig / Schon benutzt / Falscher Tag / Ungültig**, Abendkasse-Zähler (+/–) |
-| Admin | `/admin` | Übersicht pro Termin, Bestellungen, Mail erneut senden, Gästeliste/Freitickets, CSV-Export |
+| Einlass | `/scan` | Handy-Kamera scannt QR, zeigt **Gültig / Schon benutzt / Storniert / Falscher Tag / Ungültig**, Abendkasse-Zähler (+/–) |
+| Admin | `/admin` | Übersicht pro Termin, Bestellungen, Mail erneut senden, Erstatten, Gästeliste/Freitickets, CSV-Export |
 | Rechtliches | `/impressum`, `/agb`, `/datenschutz` | Entwürfe, offene Punkte gelb markiert |
 
 Weitere Details:
 
 - **60 Plätze pro Abend.** Online, Gästeliste und Abendkasse (Zähler im Scanner) zählen zusammen. Überverkauf ist ausgeschlossen.
-- **Reservierung:** Während der Zahlung sind die Plätze 15 Minuten reserviert, danach werden sie wieder frei.
+- **Reservierung:** Während der Zahlung sind die Plätze rund 30 Minuten reserviert (Minimum von Stripe). Bei Abbruch werden sie sofort frei.
 - **Preise pro Termin:** Early Bird 16,99 € (die ersten 15), Ermäßigt 19,99 € (max. 15, Studierendenausweis), Normal 23,00 €, Rudelticket 80,00 € für 4 Personen. Abendkasse 25,00 € (nur Info). Alles in `src/config.js`.
 - **Rudelticket:** belegt 4 Plätze im Kontingent von 60, erzeugt 4 QR-Codes (einer pro Person), nur buchbar, solange 4 Plätze frei sind, nicht mit Rabattcode kombinierbar. Belege zeigen „1 × Rudelticket (4 Personen)“ mit USt.
 - **Ermäßigt:** Der Scanner zeigt beim Einlass „Studierendenausweis prüfen!“.
@@ -51,7 +51,7 @@ npm test
 
 - **Preise, Ticketarten, Termine, Ausfälle, Umsatzsteuer, Rabatt-Regeln:** in [`src/config.js`](src/config.js).
 - **SPOTIFIND-/Instagram-Link, Newsletter-Modus:** in [`public/site-config.js`](public/site-config.js).
-- **Geheimnisse (Passwörter, Mail, später Zahlungs-Keys):** in `.env`, Vorlage ist [`.env.example`](.env.example).
+- **Geheimnisse (Passwörter, Mail, Zahlungs-Keys):** in `.env`, Vorlage ist [`.env.example`](.env.example).
 
 ## Vorschau auf GitHub Pages
 
@@ -65,20 +65,17 @@ GitHub Pages kann keinen Server ausführen. Deshalb gilt für die Vorschau:
 
 ## Online stellen
 
-Siehe [`DEPLOY.md`](DEPLOY.md): Anforderungen, Schritt-für-Schritt für Render (`render.yaml` liegt bei) und was ein eigener Hoster können muss. Domain und Basis-URL kommen nur aus `.env` (`BASE_URL`). Backup: `npm run backup`.
+Siehe [`DEPLOY.md`](DEPLOY.md): Render, Stripe, DNS, Brevo, Testkauf und Umstellung auf Live.
 
 ## Noch offen
 
 **Von Helene**
 
-1. Hosting/Domain klären (eigener Hoster oder Render).
-2. Brevo-Konto anlegen (API-Key, Newsletter-Liste, Double-Opt-in-Vorlage), Absenderadresse bestätigen.
-3. PayPal- und Stripe-Zugänge. Die Schnittstelle steht schon in `src/payments.js`.
+1. Brevo-Konto anlegen (API-Key, Newsletter-Liste, Double-Opt-in-Vorlage), Absenderadresse bestätigen.
 
 **Technik**
 
-- Hosting-Anbieter festlegen und in der Datenschutzerklärung eintragen.
-- Stripe Checkout und PayPal Orders API einbauen, inklusive Webhook. Danach `mock` abschalten.
+- AV-Vertrag mit Render abschließen.
 - Brevo: AV-Vertrag abschließen, Öffnungs- und Klick-Tracking ausschalten, Zustellung testen.
 - Rechtstexte prüfen lassen.
 
@@ -90,7 +87,10 @@ src/config.js       Event, Termine, Preise, Veranstalterin
 src/db.js           SQLite-Datenbank (node:sqlite, keine Zusatzsoftware)
 src/store.js        Bestellungen, Kontingent, Einlass
 src/mailer.js       Mails über Brevo: Tickets, Double-Opt-in, Rabattcode
-src/payments.js     Zahlungsanbieter (mock, später stripe/paypal)
+src/payments.js     Zahlungsanbieter (stripe, lokal mock)
+src/stripe.js       Stripe Checkout, Webhook, Erstattung
+src/startup.js      Prüfung der Einstellungen vor dem Start in Produktion
+src/backup.js       tägliches Backup der Datenbank
 public/             Seiten, Styles, Bilder, Schriften (alles lokal, kein Google Fonts)
 test/               automatische Tests
 _fotos-original/    Original-Fotos (nicht auf den Server laden)

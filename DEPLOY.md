@@ -1,99 +1,81 @@
-# Go-Live: Ticketseite online stellen
+# Go-Live: Ticketseite auf jokesandtonic.de
 
-Die Seite ist ein kleiner Node-Server mit einer SQLite-Datei als Datenbank. Domain, Basis-URL und alle Zugänge kommen **nur aus Umgebungsvariablen** (`.env` bzw. Dashboard des Hosters). Im Code ist nichts davon fest eingetragen. Die Vorlage ist [`.env.example`](.env.example).
+Die Seite ist ein Node-Server mit einer SQLite-Datei als Datenbank. Sie läuft bei **Render** (Vorgaben in [`render.yaml`](render.yaml)), bezahlt wird über **Stripe Checkout**. Schlüssel stehen nur im Render-Dashboard, nie im Repo.
 
-## Anforderungen
+## 1. Render anlegen
 
-| | |
-|---|---|
-| **Node.js** | ab 22.13 (wegen `node:sqlite`), am besten 22 LTS oder neuer |
-| **Dauerhafter Speicher** | ein Ordner, der Neustarts und Deploys überlebt, für `tickets.db`, Backups und Mail-Ausgang (`DATA_DIR`). 1 GB reicht für Jahre. |
-| **Eine Instanz** | genau **ein** laufender Prozess. Mehrere Instanzen auf derselben SQLite-Datei sind nicht vorgesehen. |
-| **HTTPS** | Pflicht. Ohne HTTPS darf der Handy-Browser die Kamera für den Scanner nicht nutzen, und Zahlungsanbieter verlangen es für Webhooks. |
-| **Ausgehende Verbindungen** | zu `api.brevo.com`, `api.stripe.com` und `api-m.paypal.com` (bzw. `api-m.sandbox.paypal.com`) |
-| **Eingehende Webhooks** | `POST` auf `BASE_URL/api/webhooks/stripe` und `BASE_URL/api/webhooks/paypal`, ohne Login oder Passwortschutz davor |
-| **Backup** | täglich `npm run backup`, Kopie zusätzlich außerhalb des Servers ablegen |
+1. Auf render.com anmelden und GitHub verbinden (Zugriff auf `jokes-and-tonic`).
+2. **New → Blueprint**, Repo wählen. Vor dem Bestätigen den angezeigten Preis prüfen (bezahlter Plan plus 1 GB Disk).
+3. Render fragt `ADMIN_PASSWORD` und `SCAN_PIN` ab. Eigene, sichere Werte eintragen.
+4. Nach dem Deploy `https://<service>.onrender.com/healthz` öffnen. Dort steht `{"ok":true}`. Der Online-Verkauf ist noch geschlossen, weil die Stripe-Schlüssel fehlen.
 
-### Umgebungsvariablen
+## 2. Stripe verbinden (Testmodus)
 
-| Variable | Pflicht | Inhalt |
+1. Im Stripe-Dashboard **im Testmodus** einen Webhook anlegen:
+   - Adresse: `https://<service>.onrender.com/api/webhooks/stripe`
+   - Events: `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.async_payment_failed`, `checkout.session.expired`, `charge.refunded`
+2. Bei Render unter **Environment** eintragen:
+   - `STRIPE_SECRET_KEY`: der Testschlüssel
+   - `STRIPE_WEBHOOK_SECRET`: das Signing Secret dieses Webhooks (`whsec_…`)
+3. Speichern und neu deployen. Auf der Startseite steht jetzt der Testmodus-Hinweis, und Bestellen ist möglich.
+
+## 3. Domain (DNS bei Strato)
+
+| Typ | Name | Wert |
 |---|---|---|
-| `NODE_ENV` | ja | `production` |
-| `BASE_URL` | ja | öffentliche Adresse, z. B. `https://tickets.example.de` (ohne `/` am Ende) |
-| `PORT` | nein | setzt der Hoster meist selbst, Standard 3000 |
-| `DATA_DIR` | ja | Pfad auf dem dauerhaften Speicher, z. B. `/var/data` |
-| `ADMIN_PASSWORD` | ja | Passwort für `/admin` |
-| `SCAN_PIN` | ja | PIN für `/scan` am Einlass |
-| `SESSION_SECRET` | ja | langer Zufallswert |
-| `PAYMENT_PROVIDERS` | ja | `mock` zum Testen, zum Start `stripe,paypal` |
-| `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | für Stripe | aus dem Stripe-Dashboard |
-| `PAYPAL_MODE`, `PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET`, `PAYPAL_WEBHOOK_ID` | für PayPal | aus dem PayPal-Developer-Dashboard |
-| `BREVO_API_KEY`, `BREVO_LIST_ID`, `BREVO_DOI_TEMPLATE_ID`, `MAIL_FROM_EMAIL` | für Mails | aus Brevo |
+| A | Hauptdomain (leer) | `216.24.57.1` |
+| AAAA | Hauptdomain (leer) | **entfernen**, Render nutzt kein IPv6 |
+| CNAME | `www` | `<service>.onrender.com` |
 
-Ohne `BASE_URL`, `ADMIN_PASSWORD`, `SCAN_PIN` oder `SESSION_SECRET` startet der Server in Produktion absichtlich nicht.
+MX-Einträge bleiben, wie sie sind. Danach bei Render unter **Settings → Custom Domains** auf **Verify** klicken. Render holt das Zertifikat selbst und leitet `www` auf die Hauptdomain weiter.
 
-## Standard-Option: Render
+Erst wenn `https://jokesandtonic.de/healthz` antwortet:
 
-Render ist am einfachsten, weil die Datei [`render.yaml`](render.yaml) alles vorgibt: Node 22, Disk unter `/var/data`, Health-Check `/healthz`, Region Frankfurt. Dauerhafter Speicher gibt es bei Render nur mit bezahltem Plan (Starter plus Disk, Preise vor dem Anlegen auf render.com prüfen).
+1. Bei Render `BASE_URL` = `https://jokesandtonic.de` eintragen.
+2. Die Adresse des Stripe-Webhooks auf `https://jokesandtonic.de/api/webhooks/stripe` ändern.
 
-1. Konto auf render.com anlegen und mit GitHub verbinden (Zugriff auf `jokes-and-tonic`).
-2. **New → Blueprint**, Repo `jokes-and-tonic` wählen. Render liest `render.yaml`.
-3. Render fragt die geheimen Werte ab:
-   - Pflicht: `BASE_URL` (erst mal die Render-Adresse `https://jokes-and-tonic.onrender.com`), `ADMIN_PASSWORD`, `SCAN_PIN`.
-   - Zahlungs- und Brevo-Werte können zunächst leer bleiben, dann läuft alles im Testmodus.
-4. **Apply.** Nach dem ersten Deploy `https://…onrender.com/healthz` öffnen: Dort muss `{"ok":true}` stehen.
-5. **Eigene Domain:**
-   - Settings → Custom Domains → z. B. `tickets.example.de` eintragen.
-   - Beim Domain-Anbieter einen CNAME auf die angezeigte Render-Adresse setzen.
-   - Render holt das HTTPS-Zertifikat automatisch.
-   - Danach `BASE_URL` auf die eigene Domain ändern.
-6. **Backup:** Render sichert die Disk täglich als Snapshot. Zusätzlich:
-   - Cron Job in Render oder Shell im Dashboard: `npm run backup`.
-   - Die Datei regelmäßig herunterladen (Admin → CSV-Export reicht als Notfall-Liste der Tickets).
-7. **Jeder Push auf `main` deployt automatisch.** Die GitHub-Pages-Vorschau läuft unabhängig davon weiter.
+## 4. Brevo (Ticket-Mails)
 
-**Alternative Railway:**
-- Ablauf: New Project → Deploy from GitHub.
-- Unter Variables dieselben Werte eintragen.
-- Volume mit Mount-Pfad `/var/data` anlegen und `DATA_DIR=/var/data` setzen.
-- Start-Befehl `npm start`, Health-Check `/healthz`.
-- Domain unter Settings → Networking → Custom Domain (CNAME).
+In Brevo unter **Absender, Domains** die Domain `jokesandtonic.de` hinzufügen. Brevo zeigt die Werte an:
 
-## Eigener Hoster vorhanden: was er können muss
+| Typ | Name | Wert |
+|---|---|---|
+| TXT | Hauptdomain (leer) | Brevo-Code |
+| CNAME | `brevo1._domainkey` | aus Brevo |
+| CNAME | `brevo2._domainkey` | aus Brevo |
+| TXT | `_dmarc` | vorhandenen Eintrag um den `rua`-Teil aus Brevo ergänzen, keinen zweiten anlegen |
 
-Falls Helene oder die KamPBar schon Webspace oder einen Server hat: Ein **reiner PHP-/HTML-Webspace reicht nicht**. Er muss Folgendes können:
+- **SPF:** Brevo braucht auf geteilten IPs keinen SPF-Eintrag. Nur wenn auch über Strato-Postfächer gesendet wird, gehört genau einer dazu: `v=spf1 redirect=_spf.strato.com`.
+- **Reihenfolge:** Für die Domain gilt DMARC `p=reject`. Erst wenn Brevo die Domain als authentifiziert anzeigt, `BREVO_API_KEY`, `BREVO_LIST_ID` und `BREVO_DOI_TEMPLATE_ID` bei Render eintragen. Sonst werden die Mails abgewiesen.
+- Ohne Brevo werden keine Mails verschickt, Tickets gibt es dann nur auf der Bestellseite. **Vor dem Live-Verkauf muss Brevo laufen.**
 
-- [ ] **Node.js ab 22.13** als dauerhaft laufender Prozess. Zum Beispiel:
-  - VPS mit SSH-Zugang;
-  - „Node.js-App“ in Plesk/cPanel;
-  - Managed Node-Hosting.
-- [ ] **Dauerhafter, beschreibbarer Ordner** für `DATA_DIR`, der bei Updates nicht gelöscht wird.
-- [ ] **Prozess bleibt an**, auch nach Absturz oder Neustart: systemd, pm2 oder das Panel des Hosters.
-- [ ] **HTTPS** mit eigenem Zertifikat oder Let's Encrypt. Ein Reverse Proxy (nginx, Apache, Caddy) leitet auf den Node-Port weiter und reicht `X-Forwarded-For`/`-Proto` durch.
-- [ ] **Subdomain** (z. B. `tickets.…`), die auf diesen Server zeigt. Die Hauptseite der Domain bleibt unberührt.
-- [ ] **Umgebungsvariablen** setzen oder eine `.env`-Datei im Projektordner ablegen. Der Server lädt sie selbst.
-- [ ] **Ausgehende HTTPS-Verbindungen** zu Brevo, Stripe und PayPal sind erlaubt. Manche Billig-Hoster sperren sie.
-- [ ] **Eingehende Webhooks** werden nicht durch Passwortschutz, Captcha oder Firewall blockiert.
-- [ ] **Cron** für das tägliche Backup.
+## 5. Testkauf
 
-Typische Einrichtung auf einem VPS (Ubuntu):
+Karte `4242 4242 4242 4242`, beliebiges Datum in der Zukunft, beliebige Prüfziffer.
+
+- [ ] **Normaler Kauf:** Bestellseite zeigt „Zahlung wird bestätigt“ und dann die QR-Codes.
+- [ ] **Rabattcode:** 20 % auf höchstens 2 Tickets, der Betrag bei Stripe stimmt mit der Seite überein. Solange Brevo fehlt, den Code in der Render-Shell erzeugen (Befehl unten).
+- [ ] **Rudelticket:** 80 €, 4 QR-Codes.
+- [ ] **Abbruch:** Bei Stripe auf „Zurück“, die Plätze sind sofort wieder frei.
+- [ ] **Scan:** `/scan` öffnen, QR-Code scannen: erst „Gültig“, beim zweiten Mal „Schon benutzt“. Die Shows sind 2027, deshalb im Scanner den passenden Termin wählen.
+- [ ] **Erstattung:** `/admin` → Termin anklicken → „Erstatten“. Der Scanner zeigt danach „Storniert“, die Plätze sind frei.
 
 ```bash
-git clone https://github.com/ninoborn1-stack/jokes-and-tonic.git /opt/jokes-and-tonic
-cd /opt/jokes-and-tonic && npm ci --omit=dev
-cp .env.example .env   # ausfüllen, DATA_DIR=/var/data
-sudo mkdir -p /var/data && sudo chown "$USER" /var/data
+node -e "const s=require('./src/store');console.log(s.confirmSignup(s.createSignup('test'+Date.now()+'@example.com').token).code.code)"
 ```
 
-Danach:
-1. `npm start` als systemd-Dienst einrichten.
-2. nginx/Caddy mit HTTPS auf `localhost:3000` zeigen lassen.
-3. Cron-Eintrag `0 4 * * * cd /opt/jokes-and-tonic && npm run -s backup` anlegen.
+## 6. Auf Live umstellen
 
-## Nach dem Umzug auf eine andere Domain
+1. Im Stripe-Dashboard in den **Live-Modus** wechseln und den Webhook aus Schritt 2 noch einmal anlegen, mit `https://jokesandtonic.de/api/webhooks/stripe` und denselben Events.
+2. Bei Render `STRIPE_SECRET_KEY` und `STRIPE_WEBHOOK_SECRET` **zusammen** durch die Live-Werte ersetzen. Sicherer als `sk_live_…` ist ein eingeschränkter Schlüssel (`rk_live_…`) mit Schreibrecht für Checkout Sessions und Refunds.
+3. Der Testmodus-Hinweis verschwindet. Der Verkauf startet bei null, denn Testkäufe liegen in einer eigenen Datenbank (`tickets-test.db`). Test-Tickets, Newsletter-Anmeldungen und Rabattcodes aus der Testphase gelten nicht mehr.
+4. Ein Ermäßigt-Ticket mit echter Karte kaufen, Mail und Scan prüfen, dann im Admin erstatten. Stripe behält die Gebühr des Kaufs in der Regel ein.
 
-Nur `BASE_URL` ändern, dann:
-- bei Stripe und PayPal die Webhook-Adressen anpassen,
-- bei Brevo den Absender bzw. die Domain prüfen.
+## Betrieb
 
-Bereits verschickte Ticket-Mails enthalten noch die alte Adresse. Die QR-Codes bleiben gültig, weil sie nicht von der Domain abhängen.
+- **Deploy:** Jeder Push auf `main` geht automatisch live.
+- **Backup:** Der Server sichert die Datenbank täglich nach `DATA_DIR/backups` (30 Stück). Render macht zusätzlich täglich einen Snapshot der Disk. Von Hand: `npm run backup` in der Render-Shell.
+- **Nur eine Instanz:** Mehrere Instanzen auf derselben SQLite-Datei sind nicht vorgesehen.
+- **Schutz:** In Produktion startet der Server nicht, wenn `PAYMENT_PROVIDERS` leer ist oder etwas anderes als `stripe` enthält, oder wenn `ADMIN_PASSWORD`, `SCAN_PIN` oder `SESSION_SECRET` fehlt.
+- **Weitere Zahlungsarten** (z. B. Klarna): `stripe.paymentMethods` in `src/config.js`, vorher im Stripe-Dashboard aktivieren.
+- **Anderer Hoster:** Node ab 22.13, dauerhafter Ordner für `DATA_DIR`, HTTPS und die Variablen aus [`.env.example`](.env.example).

@@ -1,10 +1,9 @@
 const fs = require('fs');
-const path = require('path');
 const { DatabaseSync } = require('node:sqlite');
 const config = require('./config');
 
 fs.mkdirSync(config.dataDir, { recursive: true });
-const db = new DatabaseSync(process.env.DB_FILE || path.join(config.dataDir, 'tickets.db'));
+const db = new DatabaseSync(config.dbFile);
 
 db.exec(`
   PRAGMA journal_mode = WAL;
@@ -25,7 +24,7 @@ db.exec(`
     event_id      TEXT NOT NULL REFERENCES events(id),
     name          TEXT NOT NULL,
     email         TEXT NOT NULL,
-    status        TEXT NOT NULL,           -- pending | paid | expired | cancelled
+    status        TEXT NOT NULL,           -- pending | paid | expired | cancelled | refunded
     total_cents   INTEGER NOT NULL,
     provider      TEXT NOT NULL,
     provider_ref  TEXT,
@@ -74,6 +73,7 @@ db.exec(`
 const orderCols = db.prepare('PRAGMA table_info(orders)').all().map((c) => c.name);
 if (!orderCols.includes('discount_code')) db.exec('ALTER TABLE orders ADD COLUMN discount_code TEXT');
 if (!orderCols.includes('discount_cents')) db.exec('ALTER TABLE orders ADD COLUMN discount_cents INTEGER NOT NULL DEFAULT 0');
+if (!orderCols.includes('stripe_session')) db.exec('ALTER TABLE orders ADD COLUMN stripe_session TEXT');
 
 /** Wandelt Datum + Uhrzeit in Berliner Zeit in einen UTC-ISO-String um. */
 function berlinToUtcIso(date, time) {

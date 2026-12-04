@@ -1,14 +1,16 @@
-# Render-Blueprint: Render → New → Blueprint → dieses Repo wählen.
-# Geheimnisse (sync: false) fragt Render beim Anlegen ab, sie stehen nie im Repo.
+# Render-Blueprint: Render → New → Blueprint → dieses Repo wählen. Anleitung: DEPLOY.md
+# Werte mit sync: false fragt Render beim Anlegen ab, sie stehen nie im Repo.
 services:
   - type: web
     name: jokes-and-tonic
     runtime: node
-    plan: starter # dauerhafter Speicher (Disk) gibt es nur mit bezahltem Plan
+    plan: 0.5c-512mb # kleinster Plan mit dauerhafter Disk
     region: frankfurt
     buildCommand: npm ci --omit=dev
     startCommand: npm start
     healthCheckPath: /healthz
+    domains:
+      - jokesandtonic.de # www.jokesandtonic.de legt Render selbst an und leitet es hierher weiter
     disk:
       name: data
       mountPath: /var/data
@@ -21,32 +23,15 @@ services:
       - key: DATA_DIR
         value: /var/data
       - key: PAYMENT_PROVIDERS
-        value: mock
-      - key: PAYPAL_MODE
-        value: sandbox
+        value: stripe
+      - key: MAIL_FROM_EMAIL
+        value: tickets@jokesandtonic.de
       - key: SESSION_SECRET
         generateValue: true
-      - key: BASE_URL
-        sync: false
       - key: ADMIN_PASSWORD
         sync: false
       - key: SCAN_PIN
         sync: false
-      - key: STRIPE_SECRET_KEY
-        sync: false
-      - key: STRIPE_WEBHOOK_SECRET
-        sync: false
-      - key: PAYPAL_CLIENT_ID
-        sync: false
-      - key: PAYPAL_CLIENT_SECRET
-        sync: false
-      - key: PAYPAL_WEBHOOK_ID
-        sync: false
-      - key: BREVO_API_KEY
-        sync: false
-      - key: BREVO_LIST_ID
-        sync: false
-      - key: BREVO_DOI_TEMPLATE_ID
-        sync: false
-      - key: MAIL_FROM_EMAIL
-        sync: false
+      # BASE_URL=https://jokesandtonic.de erst eintragen, wenn DNS und SSL stehen. Bis dahin gilt die onrender.com-Adresse.
+      # Nach dem ersten Deploy im Dashboard unter Environment eintragen: STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET.
+      # Später: BREVO_API_KEY, BREVO_LIST_ID, BREVO_DOI_TEMPLATE_ID

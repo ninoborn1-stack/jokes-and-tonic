@@ -1,16 +1,28 @@
-require('./src/env').load();
 const path = require('path');
 const crypto = require('crypto');
 const express = require('express');
 const config = require('./src/config');
 const store = require('./src/store');
 const payments = require('./src/payments');
+const stripe = require('./src/stripe');
+const { productionProblems } = require('./src/startup');
 const mailer = require('./src/mailer');
 const { euro, dateLong, typeLabel, escapeHtml, taxNote, organizerLine, orderLines, ticketLabels } = require('./src/format');
 
 const app = express();
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
+
+// Muss vor express.json() stehen: Die Signatur gilt für den unveränderten Body.
+app.post(stripe.WEBHOOK_PATH, express.raw({ type: '*/*', limit: '1mb' }), async (req, res, next) => {
+  if (!stripe.ready()) return res.status(503).json({ error: 'Stripe ist nicht eingerichtet' });
+  let event;
+  try { event = stripe.verify(req.body, req.headers['stripe-signature']); }
+  catch { return res.status(400).json({ error: 'Ungültige Signatur' }); }
+  try { await stripe.handleEvent(event, fulfil); res.json({ received: true }); }
+  catch (err) { next(err); } // 500: Stripe stellt das Event später noch einmal zu
+});
+
 app.use(express.json({ limit: '20kb' }));
 app.use(express.urlencoded({ extended: false, limit: '20kb' }));
 
@@ -83,6 +95,7 @@ app.get('/api/events', (req, res) => {
     vatRate: config.vatRate,
     discount: publicDiscount(),
     payments: payments.enabled(),
+    testMode: config.isProduction && config.stripe.testMode,
     events: store.upcomingEvents(6),
   });
 });
@@ -90,6 +103,7 @@ app.get('/api/events', (req, res) => {
 app.post('/api/checkout', async (req, res, next) => {
   try {
     if (!req.body.acceptTerms) throw new store.UserError('Bitte bestätige die AGB.');
+    if (!payments.enabled().some((p) => p.id === req.body.provider)) throw new store.UserError('Diese Zahlungsart ist gerade nicht verfügbar.');
     const order = store.createOrder({
       eventId: req.body.eventId, items: req.body.items, name: req.body.name,
       email: req.body.email, provider: req.body.provider, discountCode: req.body.discountCode,
@@ -155,9 +169,31 @@ async function fulfil(orderId, opts) {
   return order;
 }
 
-app.get('/api/order/:id', (req, res) => {
+// Die Bestellseite fragt alle paar Sekunden nach, bei Stripe reicht höchstens alle 3 Sekunden.
+const lastSync = new Map();
+async function syncWithStripe(order) {
+  if (Date.now() - (lastSync.get(order.id) || 0) < 3000) return;
+  lastSync.set(order.id, Date.now());
+  setTimeout(() => lastSync.delete(order.id), 3000).unref();
+  try { await stripe.sync(order, fulfil); }
+  catch (err) { console.error('[stripe] Abfrage fehlgeschlagen für', order.id, err.message); }
+}
+
+// Zurück von Stripe ohne Zahlung: Session beenden, Plätze sofort frei. Wurde doch bezahlt, gibt es die Tickets.
+app.get('/bezahlung/abbruch/:id', async (req, res) => {
   const o = store.getOrder(req.params.id);
+  if (o) {
+    try { await stripe.sync(o, fulfil, { close: true }); }
+    catch (err) { console.error('[stripe] Abbruch fehlgeschlagen für', o.id, err.message); }
+    if (store.getOrder(o.id).status === 'paid') return res.redirect(303, `/bestellung/${o.id}`);
+  }
+  res.redirect(303, '/?abgebrochen=1');
+});
+
+app.get('/api/order/:id', async (req, res) => {
+  let o = store.getOrder(req.params.id);
   if (!o) return res.status(404).json({ error: 'Bestellung nicht gefunden' });
+  if (o.status === 'pending' && o.stripe_session) { await syncWithStripe(o); o = store.getOrder(o.id); }
   res.json({
     id: o.id, status: o.status, name: o.name, email: o.email, total: o.total_cents,
     expiresAt: o.expires_at, emailSent: !!o.email_sent_at, discount: o.discount_cents || 0, discountCode: o.discount_code || null,
@@ -185,7 +221,7 @@ app.get('/qr/:id.png', async (req, res) => {
 
 // ---------- Testzahlung ----------
 
-if (config.paymentProviders.includes('mock')) {
+if (!config.isProduction && config.paymentProviders.includes('mock')) {
   app.get('/pay/mock/:id', (req, res) => {
     const o = store.getOrder(req.params.id);
     if (!o) return res.status(404).send('Bestellung nicht gefunden');
@@ -247,7 +283,7 @@ app.get('/api/admin/overview', requireRole('admin'), (req, res) => {
       return { id: e.id, label: dateLong(e.date), cancelled: !!e.cancelled, sold: s.sold, doorSales: s.doorSales,
         remaining: s.remaining, revenue: s.revenueCents, checkedIn: s.checkedIn, byType: s.byType };
     }),
-    payments: config.paymentProviders, mail: !!config.brevo.apiKey,
+    payments: config.paymentProviders, paymentsReady: payments.enabled().length > 0, stripeTest: config.stripe.testMode, mail: !!config.brevo.apiKey,
   });
 });
 app.get('/api/admin/orders/:eventId.csv', requireRole('admin'), (req, res) => {
@@ -272,6 +308,10 @@ app.post('/api/admin/resend/:orderId', requireRole('admin'), async (req, res, ne
     await mailer.sendTickets(o); store.markEmailSent(o.id);
     res.json({ ok: true });
   } catch (err) { next(err); }
+});
+app.post('/api/admin/refund/:orderId', requireRole('admin'), async (req, res, next) => {
+  try { await stripe.refund(store.getOrder(req.params.orderId)); res.json({ ok: true }); }
+  catch (err) { next(err); }
 });
 app.post('/api/admin/guest', requireRole('admin'), async (req, res, next) => {
   try {
@@ -300,26 +340,33 @@ app.use((req, res) => res.status(404).sendFile(pub('404.html')));
 app.use((err, req, res, _next) => {
   const status = err.status || 500;
   if (status >= 500) console.error(err);
-  const message = status < 500 ? err.message : 'Da ist etwas schiefgelaufen. Bitte versuch es nochmal.';
+  const message = status < 500 || err instanceof store.UserError ? err.message : 'Da ist etwas schiefgelaufen. Bitte versuch es nochmal.';
   if (req.path.startsWith('/api/')) return res.status(status).json({ error: message });
   res.status(status).send(`<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/styles.css"><body class="plain"><main class="narrow card"><h1>Hoppla</h1><p>${escapeHtml(message)}</p><a class="btn" href="/">Zur Startseite</a></main></body>`);
 });
 
 // Abgelaufene Reservierungen regelmäßig freigeben
-setInterval(() => { try { store.expireStale(); } catch (e) { console.error(e); } }, 60 * 1000).unref();
+setInterval(() => {
+  try { store.expireStale(); } catch (e) { console.error(e); }
+  if (stripe.ready()) stripe.syncStale(fulfil).catch((e) => console.error(e));
+}, 60 * 1000).unref();
 
 if (require.main === module) {
+  const problems = productionProblems(config);
+  if (problems.length) {
+    console.error(`Start abgebrochen (siehe DEPLOY.md):\n- ${problems.join('\n- ')}`);
+    process.exit(1);
+  }
   if (config.isProduction) {
-    const missing = ['BASE_URL', 'ADMIN_PASSWORD', 'SCAN_PIN', 'SESSION_SECRET'].filter((k) => !process.env[k]);
-    if (missing.length) {
-      console.error(`In Produktion fehlen: ${missing.join(', ')} (siehe .env.example und DEPLOY.md).`);
-      process.exit(1);
-    }
+    const backup = () => { try { const f = require('./src/backup').runIfDue(); if (f) console.log(`[backup] ${f}`); } catch (e) { console.error('[backup] fehlgeschlagen:', e.message); } };
+    backup();
+    setInterval(backup, 3600 * 1000).unref();
     if (!config.baseUrl.startsWith('https://')) console.warn('Warnung: BASE_URL sollte mit https:// beginnen, sonst funktioniert der Scanner auf dem Handy nicht.');
   }
   app.listen(config.port, () => {
     console.log(`Jokes & Tonic Tickets läuft auf ${config.baseUrl}`);
-    console.log(`Zahlung: ${config.paymentProviders.join(', ')} · Mail: ${config.brevo.apiKey ? 'Brevo' : 'nur Datei (data/outbox)'}`);
+    if (!payments.enabled().length) console.warn('Online-Verkauf geschlossen: STRIPE_SECRET_KEY und STRIPE_WEBHOOK_SECRET fehlen.');
+    console.log(`Zahlung: ${config.paymentProviders.join(', ')}${config.stripe.testMode ? ' (Stripe-Testmodus)' : ''} · Mail: ${config.brevo.apiKey ? 'Brevo' : 'nur Datei (data/outbox)'}`);
     if (!config.isProduction) console.log(`Dev-Zugänge: Admin-Passwort "${config.secrets.adminPassword}", Scanner-PIN "${config.secrets.scanPin}"`);
   });
 }

@@ -1,35 +1,27 @@
-// Zahlungsanbieter. Jeder Anbieter liefert eine Weiterleitungs-URL zur Zahlung und
-// ruft nach erfolgreicher Zahlung store.markPaid(orderId) auf (über onPaid).
+// Zahlungsanbieter. createPayment() liefert die Adresse, an die zum Bezahlen weitergeleitet wird.
 //
-// 'mock'   – Testzahlung ohne echtes Geld (Standard während der Entwicklung)
-// 'stripe' – TODO: Stripe Checkout Session + Webhook checkout.session.completed
-// 'paypal' – TODO: PayPal Orders API v2 (create + capture nach Rückkehr)
-
+// 'stripe' – Stripe Checkout, siehe src/stripe.js
+// 'mock'   – Testzahlung ohne Geld, nur lokal
+// 'paypal' – Platzhalter, noch nicht eingebaut
 const config = require('./config');
+const stripe = require('./stripe');
+
+const METHOD_LABELS = { card: 'Karte, Apple Pay, Google Pay', klarna: 'Klarna', sepa_debit: 'SEPA-Lastschrift' };
 
 const providers = {
-  mock: {
-    label: 'Testzahlung (kein echtes Geld)',
-    async createPayment(order) {
-      return `${config.baseUrl}/pay/mock/${order.id}`;
-    },
-  },
   stripe: {
-    label: 'Kreditkarte, Apple Pay, Google Pay, Klarna',
-    async createPayment() {
-      throw new Error('Stripe ist noch nicht eingebaut (Zugänge folgen).');
-    },
+    label: () => config.stripe.paymentMethods.map((m) => METHOD_LABELS[m] || m).join(', '),
+    ready: stripe.ready,
+    createPayment: stripe.createPayment,
   },
-  paypal: {
-    label: 'PayPal',
-    async createPayment() {
-      throw new Error('PayPal ist noch nicht eingebaut (Zugänge folgen).');
-    },
+  mock: {
+    label: () => 'Testzahlung (kein echtes Geld)',
+    ready: () => !config.isProduction,
+    createPayment: async (order) => `${config.baseUrl}/pay/mock/${order.id}`,
   },
+  paypal: { label: () => 'PayPal', ready: () => false },
 };
 
-function enabled() {
-  return config.paymentProviders.filter((id) => providers[id]).map((id) => ({ id, label: providers[id].label }));
-}
+const enabled = () => config.paymentProviders.filter((id) => providers[id]?.ready()).map((id) => ({ id, label: providers[id].label() }));
 
 module.exports = { providers, enabled };

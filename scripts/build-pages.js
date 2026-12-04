@@ -39,7 +39,7 @@ fs.writeFileSync(path.join(out, 'demo-events.json'), JSON.stringify({
   kleinunternehmer: config.kleinunternehmer,
   vatRate: config.vatRate,
   discount: (({ enabled, percent, appliesTo, notCombinableWith, maxTicketsPerCode }) => ({ enabled, percent, appliesTo, notCombinableWith, maxTicketsPerCode }))(config.newsletterDiscount),
-  payments: [{ id: 'paypal', label: 'PayPal' }, { id: 'stripe', label: 'Kreditkarte, Apple Pay, Google Pay' }],
+  payments: [{ id: 'stripe', label: 'Karte, Apple Pay, Google Pay' }],
   events,
 }, null, 2));
 fs.writeFileSync(path.join(out, '.nojekyll'), '');

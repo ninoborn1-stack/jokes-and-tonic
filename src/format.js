@@ -62,4 +62,4 @@ function organizerLine() {
 
 const escapeHtml = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-module.exports = { euro, dateLong, typeLabel, escapeHtml, taxNote, organizerLine, vatCents, orderLines, ticketLabels };
+module.exports = { euro, dateLong, typeLabel, escapeHtml, taxNote, organizerLine, vatCents, orderLines, ticketLabels, seatsOf };

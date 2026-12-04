@@ -14,7 +14,8 @@
     <div id="out" class="card" style="margin-top:20px"><p class="muted">Bestellung wird geladen …</p></div>
   </main>
   <script>
-    (async () => {
+    const started = Date.now();
+    (async function show() {
       const out = document.getElementById('out');
       const id = location.pathname.split('/').pop();
       const euro = (c) => (c / 100).toLocaleString('de-DE', { style: 'currency', currency: 'EUR' });
@@ -38,8 +39,13 @@
           <p class="muted" style="margin-top:20px;font-size:.9rem">${(o.lines || []).map((l) => `${l.qty} × ${esc(l.label)}: ${euro(l.cents)}`).join('<br>')}<br>Summe ${euro(o.total)}${o.discount ? ` (Newsletter-Rabatt −${euro(o.discount)})` : ''} · Bestellung ${esc(o.id.slice(0, 8))}<br>
             ${esc(o.taxNote)}<br>Einlass ab 18 Jahren. Fotografieren erlaubt, Filmen nicht.<br>${esc(o.organizer)}</p>`;
       } else if (o.status === 'pending') {
-        out.innerHTML = `<h1>Zahlung ausstehend</h1>${head}<p>Wir haben noch keine Zahlungsbestätigung. Das kann ein paar Sekunden dauern, die Seite aktualisiert sich gleich.</p>`;
-        setTimeout(() => location.reload(), 4000);
+        const slow = Date.now() - started > 60000;
+        out.innerHTML = `<h1>Zahlung wird bestätigt</h1>${head}<p role="status">${slow
+          ? 'Das dauert länger als sonst. Du kannst die Seite schließen: Sobald die Zahlung bestätigt ist, kommen deine Tickets per E-Mail.'
+          : 'Das dauert meist nur ein paar Sekunden. Deine Tickets erscheinen gleich hier.'}</p>`;
+        setTimeout(show, slow ? 15000 : 4000);
+      } else if (o.status === 'refunded') {
+        out.innerHTML = `<h1>Bestellung erstattet</h1>${head}<p>Das Geld für diese Bestellung wurde erstattet. Die Tickets sind nicht mehr gültig.</p>`;
       } else {
         out.innerHTML = `<h1>Bestellung ${o.status === 'expired' ? 'abgelaufen' : 'storniert'}</h1>${head}<p>Die Reservierung ist nicht mehr gültig. Du kannst <a href="/#tickets">neue Tickets bestellen</a>.</p>`;
       }

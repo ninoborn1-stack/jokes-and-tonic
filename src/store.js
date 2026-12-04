@@ -1,22 +1,22 @@
 const crypto = require('crypto');
 const config = require('./config');
 const { db, tx } = require('./db');
-const { typeLabel } = require('./format');
+const { typeLabel, seatsOf, euro } = require('./format');
 
 const nowIso = () => new Date().toISOString();
 const newId = (bytes = 12) => crypto.randomBytes(bytes).toString('base64url');
 const typeById = Object.fromEntries(config.ticketTypes.map((t) => [t.id, t]));
-/** Plätze pro gekauftem Ticket (Rudelticket: 4). */
-const seatsOf = (type) => typeById[type]?.seats || 1;
 
 class UserError extends Error {
   constructor(message, status = 400) { super(message); this.status = status; }
 }
 
 // Ein Ticket "belegt" einen Platz, wenn es bezahlt ist oder in einer noch laufenden Reservierung steckt.
+// Mit Stripe-Session gilt die Reservierung, bis Stripe bestätigt, dass nicht mehr bezahlt werden kann.
+const HELD_SQL = `o.status = 'pending' AND (o.stripe_session IS NOT NULL OR o.expires_at > ?)`;
 const OCCUPIED_SQL = `
   SELECT COUNT(*) AS n FROM tickets t JOIN orders o ON o.id = t.order_id
-  WHERE t.event_id = ? AND (t.status = 'valid' OR (t.status = 'pending' AND o.status = 'pending' AND o.expires_at > ?))`;
+  WHERE t.event_id = ? AND (t.status = 'valid' OR (t.status = 'pending' AND ${HELD_SQL}))`;
 
 function occupied(eventId, type) {
   const sql = type ? `${OCCUPIED_SQL} AND t.type = ?` : OCCUPIED_SQL;
@@ -103,7 +103,7 @@ function priceOrder(wanted, codeRaw) {
   const row = db.prepare('SELECT * FROM discount_codes WHERE code = ?').get(code);
   if (!row) throw new UserError('Diesen Rabattcode gibt es nicht. Bitte prüf die Schreibweise.');
   if (row.used_at) throw new UserError('Dieser Rabattcode wurde schon eingelöst.');
-  const busy = db.prepare(`SELECT 1 FROM orders WHERE discount_code = ? AND status = 'pending' AND expires_at > ?`).get(code, nowIso());
+  const busy = db.prepare(`SELECT 1 FROM orders o WHERE o.discount_code = ? AND ${HELD_SQL}`).get(code, nowIso());
   if (busy) throw new UserError(`Dieser Rabattcode steckt gerade in einer offenen Bestellung. Versuch es in ${config.reservationMinutes} Minuten noch einmal.`, 409);
   const blocked = wanted.find((w) => (DC.notCombinableWith || []).includes(w.type));
   if (blocked) {
@@ -233,7 +233,7 @@ function createOrder({ eventId, items, name, email, provider, discountCode }) {
 }
 
 function getOrder(id) {
-  const o = db.prepare('SELECT * FROM orders WHERE id = ?').get(id);
+  const o = db.prepare('SELECT * FROM orders WHERE id = ?').get(id ?? null);
   if (!o) return null;
   o.tickets = db.prepare('SELECT * FROM tickets WHERE order_id = ? ORDER BY rowid').all(id);
   o.event = getEvent(o.event_id);
@@ -250,10 +250,11 @@ function markPaid(orderId, { providerRef } = {}) {
     const o = db.prepare('SELECT * FROM orders WHERE id = ?').get(orderId);
     if (!o) throw new UserError('Bestellung nicht gefunden.', 404);
     if (o.status === 'paid') return { order: getOrder(orderId), changed: false };
-    if (o.status === 'cancelled') throw new UserError('Bestellung wurde storniert.', 409);
+    if (o.status === 'refunded') return { order: getOrder(orderId), changed: false };
 
     let note = o.note;
-    if (o.status === 'expired' || new Date(o.expires_at) <= new Date()) {
+    const held = o.status === 'pending' && (o.stripe_session || new Date(o.expires_at) > new Date());
+    if (!held) {
       const ev = getEvent(o.event_id);
       const count = db.prepare('SELECT COUNT(*) n FROM tickets WHERE order_id = ?').get(orderId).n;
       const freeNow = config.event.capacity - (occupied(ev.id) + ev.door_sales);
@@ -274,15 +275,46 @@ function markPaid(orderId, { providerRef } = {}) {
   });
 }
 
-function cancelPending(orderId) {
-  db.prepare(`UPDATE orders SET status = 'cancelled' WHERE id = ? AND status = 'pending'`).run(orderId);
-  db.prepare(`UPDATE tickets SET status = 'void' WHERE order_id = ? AND status = 'pending'`).run(orderId);
+/** Gibt die Plätze einer unbezahlten Bestellung frei. Bezahlte Bestellungen bleiben unberührt. */
+function cancelPending(orderId, status = 'cancelled') {
+  tx(() => {
+    db.prepare(`UPDATE orders SET status = ? WHERE id = ? AND status = 'pending'`).run(status, orderId);
+    db.prepare(`UPDATE tickets SET status = 'void' WHERE order_id = ? AND status = 'pending'`).run(orderId);
+  });
+}
+
+function attachSession(orderId, sessionId, expiresAt) {
+  db.prepare('UPDATE orders SET stripe_session = ?, expires_at = ? WHERE id = ?').run(sessionId, expiresAt, orderId);
+}
+
+/** Unbezahlte Stripe-Bestellungen, deren Reservierung abgelaufen ist. */
+function staleSessions() {
+  return db.prepare(`SELECT id FROM orders WHERE status = 'pending' AND stripe_session IS NOT NULL AND expires_at <= ?`).all(nowIso()).map((o) => o.id);
+}
+
+function orderByPayment(ref) {
+  return ref ? db.prepare('SELECT * FROM orders WHERE provider_ref = ?').get(ref) : undefined;
+}
+
+/** Voll erstattet: Tickets ungültig, Plätze wieder frei (idempotent). */
+function markRefunded(orderId) {
+  tx(() => {
+    db.prepare(`UPDATE orders SET status = 'refunded' WHERE id = ?`).run(orderId);
+    db.prepare(`UPDATE tickets SET status = 'void' WHERE order_id = ?`).run(orderId);
+  });
+}
+
+/** Nur ein Teil erstattet: Tickets bleiben gültig, im Admin steht ein Hinweis. */
+function notePartialRefund(orderId, cents) {
+  const note = `Teilerstattung: ${euro(cents)}. Tickets bleiben gültig.`;
+  const old = String(db.prepare('SELECT note FROM orders WHERE id = ?').get(orderId)?.note || '').replace(/ ?Teilerstattung: .*? Tickets bleiben gültig\./, '');
+  db.prepare('UPDATE orders SET note = ? WHERE id = ?').run([old, note].filter(Boolean).join(' '), orderId);
 }
 
 function expireStale() {
   const now = nowIso();
   tx(() => {
-    const stale = db.prepare(`SELECT id FROM orders WHERE status = 'pending' AND expires_at <= ?`).all(now);
+    const stale = db.prepare(`SELECT id FROM orders WHERE status = 'pending' AND stripe_session IS NULL AND expires_at <= ?`).all(now);
     for (const { id } of stale) {
       db.prepare(`UPDATE orders SET status = 'expired' WHERE id = ?`).run(id);
       db.prepare(`UPDATE tickets SET status = 'void' WHERE order_id = ? AND status = 'pending'`).run(id);
@@ -304,6 +336,7 @@ function checkIn(code, eventId) {
     const t = db.prepare(`SELECT t.*, o.name, o.status AS order_status FROM tickets t JOIN orders o ON o.id = t.order_id WHERE t.id = ?`).get(m[1]);
     if (!t) return { result: 'invalid', message: 'Ticket unbekannt' };
     const ticket = { id: t.id, type: t.type, typeLabel: typeLabel(t.type), name: t.name, eventId: t.event_id };
+    if (t.order_status === 'refunded') return { result: 'refunded', message: 'Das Geld wurde erstattet, kein Einlass.', ticket };
     if (t.status !== 'valid') return { result: 'invalid', message: 'Ticket nicht bezahlt oder storniert', ticket };
     if (eventId && t.event_id !== eventId) return { result: 'wrong_event', message: `Ticket gilt für ${t.event_id}`, ticket };
     if (t.checked_in_at) return { result: 'used', message: 'Ticket wurde bereits benutzt', ticket, checkedInAt: t.checked_in_at };
@@ -364,7 +397,7 @@ function createGuestTickets({ eventId, name, email, qty }) {
 function listOrders(eventId) {
   return db.prepare(`SELECT o.*, (SELECT COUNT(*) FROM tickets t WHERE t.order_id = o.id) AS qty,
       (SELECT COUNT(*) FROM tickets t WHERE t.order_id = o.id AND t.checked_in_at IS NOT NULL) AS checked_in
-      FROM orders o WHERE o.event_id = ? AND o.status IN ('paid','pending') ORDER BY o.created_at DESC`).all(eventId);
+      FROM orders o WHERE o.event_id = ? AND o.status IN ('paid','pending','refunded') ORDER BY o.created_at DESC`).all(eventId);
 }
 
 function allEvents() {
@@ -372,7 +405,7 @@ function allEvents() {
 }
 
 module.exports = {
-  UserError, typeById, seatsOf, getEvent, publicEvent, upcomingEvents, createOrder, getOrder, markPaid,
+  UserError, attachSession, staleSessions, orderByPayment, markRefunded, notePartialRefund, typeById, getEvent, publicEvent, upcomingEvents, createOrder, getOrder, markPaid,
   cancelPending, expireStale, markEmailSent, checkIn, undoCheckIn, eventStats, adjustDoorSales,
   createGuestTickets, listOrders, allEvents, priceOrder, checkDiscount, createSignup, confirmSignup, markCodeSent,
 };
