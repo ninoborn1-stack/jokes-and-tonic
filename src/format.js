@@ -62,4 +62,7 @@ function organizerLine() {
 
 const escapeHtml = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-module.exports = { euro, dateLong, typeLabel, escapeHtml, taxNote, organizerLine, vatCents, orderLines, ticketLabels, seatsOf };
+/** Kurze Bestellnummer für Belege. Der volle Wert ist der geheime Link zur Bestellung. */
+const orderNo = (id) => id.slice(0, 8);
+
+module.exports = { orderNo, euro, dateLong, typeLabel, escapeHtml, taxNote, organizerLine, vatCents, orderLines, ticketLabels, seatsOf };

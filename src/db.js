@@ -67,6 +67,14 @@ db.exec(`
     used_order_id TEXT,
     used_at       TEXT
   );
+
+  -- Protokoll: Einlass geschlossen / wieder geöffnet
+  CREATE TABLE IF NOT EXISTS event_log (
+    event_id TEXT NOT NULL,
+    action   TEXT NOT NULL,                 -- closed | reopened
+    role     TEXT NOT NULL,                 -- scan | admin
+    at       TEXT NOT NULL
+  );
 `);
 
 // Spalten, die nach dem ersten Start dazugekommen sind
@@ -74,6 +82,10 @@ const orderCols = db.prepare('PRAGMA table_info(orders)').all().map((c) => c.nam
 if (!orderCols.includes('discount_code')) db.exec('ALTER TABLE orders ADD COLUMN discount_code TEXT');
 if (!orderCols.includes('discount_cents')) db.exec('ALTER TABLE orders ADD COLUMN discount_cents INTEGER NOT NULL DEFAULT 0');
 if (!orderCols.includes('stripe_session')) db.exec('ALTER TABLE orders ADD COLUMN stripe_session TEXT');
+if (!orderCols.includes('mail_attempts')) db.exec('ALTER TABLE orders ADD COLUMN mail_attempts INTEGER NOT NULL DEFAULT 0');
+if (!orderCols.includes('mail_next_at')) db.exec('ALTER TABLE orders ADD COLUMN mail_next_at TEXT');
+const eventCols = db.prepare('PRAGMA table_info(events)').all().map((c) => c.name);
+if (!eventCols.includes('closed_at')) db.exec('ALTER TABLE events ADD COLUMN closed_at TEXT');
 
 /** Wandelt Datum + Uhrzeit in Berliner Zeit in einen UTC-ISO-String um. */
 function berlinToUtcIso(date, time) {

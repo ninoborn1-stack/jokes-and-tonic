@@ -18,6 +18,21 @@
     .row { display: flex; gap: 12px; flex-wrap: wrap; align-items: end; }
     .row label.field { flex: 1; min-width: 160px; margin: 0; }
     .grid2 { display: grid; gap: 20px; }
+    .grid2 > * { min-width: 0; }
+    .orders-head { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; align-items: center; }
+    .acts { display: flex; gap: 6px; flex-wrap: wrap; }
+    .sums { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px; margin: 16px 0; }
+    .sums div { border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px; }
+    .sums b { display: block; font-size: 1.2rem; }
+    .sums span { color: var(--muted); font-size: .85rem; }
+    /* Handy: jede Bestellung als Block statt als breite Tabelle */
+    @media (max-width: 900px) {
+      .orders thead { display: none; }
+      .orders tr { display: block; padding: 12px 0; border-bottom: 1px solid var(--line); }
+      .orders td, .orders td.num { display: flex; justify-content: space-between; gap: 16px; text-align: right; padding: 4px 0; border: 0; overflow-wrap: anywhere; }
+      .orders td[data-l]::before { content: attr(data-l); color: var(--muted); text-align: left; flex: none; }
+      .orders td.acts-cell { display: block; padding-top: 10px; }
+    }
   </style>
 </head>
 <body class="plain">
@@ -44,14 +59,17 @@
         </table>
       </div>
 
-      <div class="card scroll" id="orders-card" hidden>
-        <div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center">
+      <section class="card" id="closing" hidden></section>
+
+      <div class="card" id="orders-card">
+        <div class="orders-head">
           <h3 id="orders-title" style="margin:0">Bestellungen</h3>
-          <a class="btn small" id="csv" href="#">Gästeliste als CSV</a>
+          <a class="btn small" id="csv" href="#" hidden>Gästeliste als CSV</a>
         </div>
-        <table style="margin-top:12px">
-          <thead><tr><th>Name</th><th>E-Mail</th><th class="num">Tickets</th><th class="num">Drin</th><th class="num">Summe</th><th>Status</th><th></th></tr></thead>
-          <tbody id="orders"></tbody>
+        <label class="field" style="margin:14px 0 0">Suche in allen Terminen<input id="q" type="search" placeholder="Name, E-Mail, Bestellnummer oder Ticketcode" autocomplete="off"></label>
+        <table class="orders" style="margin-top:12px">
+          <thead><tr><th>Nr.</th><th>Name</th><th>E-Mail</th><th class="num">Tickets</th><th class="num">Betrag</th><th>Status</th><th>Zeitpunkt</th><th>Eingecheckt</th><th></th></tr></thead>
+          <tbody id="orders"><tr><td colspan="9" class="muted">Klick oben einen Termin an oder such nach einer Bestellung.</td></tr></tbody>
         </table>
       </div>
 
@@ -66,6 +84,16 @@
         </div>
         <p class="error" id="guest-msg"></p>
       </form>
+
+      <form class="card" id="testmail">
+        <h3>Testmail</h3>
+        <p class="muted" style="margin-top:0">Schickt eine Ticket-Mail mit Beispieldaten. Der QR-Code darin gilt nicht.</p>
+        <div class="row">
+          <label class="field">E-Mail<input name="email" type="email" required></label>
+          <button class="btn">Testmail senden</button>
+        </div>
+        <p class="muted" id="testmail-msg" role="status"></p>
+      </form>
     </div>
   </main>
 
@@ -76,6 +104,7 @@
       const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
       const labels = { early: 'Early', normal: 'Normal', reduced: 'Erm.', group: 'Rudel (Pers.)', guest: 'Gast' };
       let current = null;
+      let events = [];
 
       const api = async (url, body) => {
         const res = await fetch(url, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {});
@@ -102,25 +131,58 @@
         if (!d.mail) w.push('Kein Brevo-Zugang eingerichtet: Ticket-Mails werden nur als Datei in data/outbox gespeichert.');
         $('#warnings').innerHTML = w.map((x) => `<p class="notice">${esc(x)}</p>`).join('');
         $('#events').innerHTML = d.events.map((e) => `<tr data-id="${e.id}" class="${e.id === current ? 'sel' : ''}">
-          <td>${esc(e.label)}${e.cancelled ? ' <span class="badge bad">fällt aus</span>' : ''}</td>
+          <td>${esc(e.label)}${e.cancelled ? ' <span class="badge bad">fällt aus</span>' : ''}${e.closedAt ? ' <span class="badge">geschlossen</span>' : ''}</td>
           <td class="num">${e.sold}</td><td class="num">${e.doorSales}</td><td class="num">${e.remaining}</td><td class="num">${e.checkedIn}</td>
           <td class="num">${euro(e.revenue)}</td>
           <td>${e.byType.map((t) => `${labels[t.type] || t.type} ${t.n}`).join(' · ') || '–'}</td></tr>`).join('');
-        document.querySelectorAll('#events tr').forEach((tr) => tr.onclick = () => { current = tr.dataset.id; load(); });
-        if (current) loadOrders(d.events.find((e) => e.id === current));
+        document.querySelectorAll('#events tr').forEach((tr) => tr.onclick = () => { current = tr.dataset.id; $('#q').value = ''; load(); });
+        events = d.events;
+        const ev = events.find((e) => e.id === current);
+        renderClosing(ev);
+        $('#guest').hidden = !ev;
+        await loadOrders();
       }
 
-      async function loadOrders(ev) {
-        const list = await api(`/api/admin/orders/${ev.id}`);
-        $('#orders-card').hidden = false; $('#guest').hidden = false;
-        $('#orders-title').textContent = `Bestellungen · ${ev.label}`;
-        $('#csv').href = `/api/admin/orders/${ev.id}.csv`;
+      const when = (iso) => new Date(iso).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' });
+
+      function renderClosing(ev) {
+        const box = $('#closing');
+        box.hidden = !ev || (!ev.closedAt && !ev.log.length);
+        if (box.hidden) return;
+        const m = ev.summary;
+        const sums = [['Online verkauft', m.online], ...(m.guests ? [['Gästeliste', m.guests]] : []), ['Abendkasse verkauft', m.door], ['Eingecheckt', m.checkedIn], ['Nicht erschienen', m.noShows],
+          ['Umsatz online', euro(m.onlineRevenue)], ['Umsatz Abendkasse', euro(m.doorRevenue)], ['Gesamt', euro(m.totalRevenue)]];
+        box.innerHTML = `<div class="orders-head"><h3 style="margin:0">${ev.closedAt ? 'Abschluss' : 'Protokoll'} · ${esc(ev.label)}</h3>${ev.closedAt ? '<button class="btn small" id="reopen">Termin wieder öffnen</button>' : ''}</div>
+          ${ev.closedAt ? `<div class="sums">${sums.map(([k, v]) => `<div><b>${v}</b><span>${k}</span></div>`).join('')}</div>` : ''}
+          <p class="muted" style="margin-bottom:0;font-size:.9rem">${ev.log.map((l) => `${when(l.at)} Uhr: ${l.action === 'closed' ? 'geschlossen' : 'wieder geöffnet'} (${l.role === 'admin' ? 'Admin' : 'Scanner'})`).join('<br>')}</p>`;
+        if (ev.closedAt) $('#reopen').onclick = async () => {
+          if (!confirm(`${ev.label} wieder öffnen?\n\nScanner und Abendkasse gehen wieder. Der Online-Verkauf öffnet nur, wenn die Show noch nicht begonnen hat.`)) return;
+          try { await api('/api/admin/reopen', { eventId: ev.id }); load(); } catch (e) { alert(e.message); }
+        };
+      }
+
+      let seq = 0;
+      async function loadOrders() {
+        const me = ++seq;
+        const q = $('#q').value.trim();
+        const ev = events.find((e) => e.id === current);
+        if (q.length < 2 && !ev) { $('#orders').innerHTML = '<tr><td colspan="9" class="muted">Klick oben einen Termin an oder such nach einer Bestellung.</td></tr>'; return; }
+        const search = q.length >= 2;
+        const list = search ? await api('/api/admin/search', { q }) : await api(`/api/admin/orders/${ev.id}`);
+        if (me !== seq) return; // inzwischen weitergetippt
+        $('#orders-title').textContent = search ? 'Suchergebnis' : `Bestellungen · ${ev.label}`;
+        $('#csv').hidden = search;
+        if (!search) $('#csv').href = `/api/admin/orders/${ev.id}.csv`;
+        const badge = (o) => (o.status === 'paid' ? `<span class="badge">${o.provider === 'guest' ? 'Gast' : 'bezahlt'}</span>` : o.status === 'refunded' ? '<span class="badge bad">erstattet</span>' : '<span class="badge warn">reserviert</span>')
+          + (o.status === 'paid' && !o.emailSent && o.email ? ' <span class="badge bad">Mail fehlt</span>' : '');
         $('#orders').innerHTML = list.length ? list.map((o) => `<tr>
-          <td>${esc(o.name)}${o.note ? `<div class="error" style="font-size:.8rem">${esc(o.note)}</div>` : ''}</td>
-          <td>${esc(o.email)}</td><td class="num">${o.qty}</td><td class="num">${o.checkedIn}</td><td class="num">${euro(o.total)}</td>
-          <td>${o.status === 'paid' ? `<span class="badge">${o.provider === 'guest' ? 'Gast' : 'bezahlt'}</span>` : o.status === 'refunded' ? '<span class="badge bad">erstattet</span>' : '<span class="badge warn">reserviert</span>'}${o.status === 'paid' && !o.emailSent && o.email ? ' <span class="badge bad">Mail fehlt</span>' : ''}</td>
-          <td>${o.status === 'paid' && o.email ? `<button class="btn small" data-resend="${o.id}">Mail erneut</button>` : ''} <a class="btn small ghost" href="/bestellung/${o.id}" target="_blank">Tickets</a>${o.status === 'paid' && o.provider === 'stripe' ? ` <button class="btn small" data-refund="${o.id}">Erstatten</button>` : ''}</td></tr>`).join('')
-          : '<tr><td colspan="7" class="muted">Noch keine Bestellungen.</td></tr>';
+          <td data-l="Nr."><a href="/bestellung/${o.id}" target="_blank">${esc(o.no)}</a></td>
+          <td data-l="Name"><span>${esc(o.name)}${search ? `<br><span class="muted">${esc(events.find((e) => e.id === o.eventId)?.label || o.eventId)}</span>` : ''}${o.note ? `<br><span class="error" style="font-size:.8rem">${esc(o.note)}</span>` : ''}</span></td>
+          <td data-l="E-Mail">${esc(o.email) || '–'}</td><td class="num" data-l="Tickets">${o.qty}</td><td class="num" data-l="Betrag">${euro(o.total)}</td>
+          <td data-l="Status"><span>${badge(o)}</span></td><td data-l="Zeitpunkt">${when(o.createdAt)}</td>
+          <td data-l="Eingecheckt">${o.checkedIn === 0 ? 'nein' : o.checkedIn === o.qty ? 'ja' : `${o.checkedIn} von ${o.qty}`}</td>
+          <td class="acts-cell"><div class="acts">${o.status === 'paid' ? `<a class="btn small" href="/tickets/${o.id}/pdf" target="_blank">PDF öffnen</a>` : ''}${o.status === 'paid' && o.email ? `<button class="btn small" data-resend="${o.id}">Mail erneut senden</button>` : ''}${o.status === 'paid' && o.provider === 'stripe' ? `<button class="btn small" data-refund="${o.id}">Erstatten</button>` : ''}</div></td></tr>`).join('')
+          : `<tr><td colspan="9" class="muted">${search ? 'Nichts gefunden.' : 'Noch keine Bestellungen.'}</td></tr>`;
         document.querySelectorAll('[data-refund]').forEach((b) => b.onclick = async () => {
           const o = list.find((x) => x.id === b.dataset.refund);
           const used = o.checkedIn ? `\n\nAchtung: ${o.checkedIn} davon schon am Einlass gescannt.` : '';
@@ -130,7 +192,7 @@
         });
         document.querySelectorAll('[data-resend]').forEach((b) => b.onclick = async () => {
           b.disabled = true;
-          try { await api(`/api/admin/resend/${b.dataset.resend}`, {}); b.textContent = 'Gesendet ✓'; } catch (e) { alert(e.message); b.disabled = false; }
+          try { await api(`/api/admin/resend/${b.dataset.resend}`, {}); b.textContent = 'Gesendet'; } catch (e) { alert(e.message); b.disabled = false; }
         });
       }
 
@@ -141,6 +203,20 @@
           await api('/api/admin/guest', { eventId: current, name: f.name.value, email: f.email.value, qty: Number(f.qty.value) });
           $('#guest-msg').textContent = ''; f.reset(); load();
         } catch (err) { $('#guest-msg').textContent = err.message; }
+      });
+
+      let typing;
+      $('#q').addEventListener('input', () => { clearTimeout(typing); typing = setTimeout(() => loadOrders().catch(() => {}), 250); });
+
+      $('#testmail').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const f = e.currentTarget;
+        const msg = $('#testmail-msg');
+        msg.textContent = 'Wird gesendet …';
+        try {
+          const d = await api('/api/admin/testmail', { email: f.email.value });
+          msg.textContent = d.outbox ? 'Kein Brevo-Zugang: Die Mail liegt als Datei in data/outbox.' : 'Gesendet. Schau auch im Spam-Ordner nach.';
+        } catch (err) { msg.textContent = err.message; }
       });
 
       fetch('/api/session/admin').then((r) => r.json()).then((s) => s.ok ? load() : ($('#login').hidden = false));

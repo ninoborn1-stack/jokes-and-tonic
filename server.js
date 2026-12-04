@@ -7,7 +7,8 @@ const payments = require('./src/payments');
 const stripe = require('./src/stripe');
 const { productionProblems } = require('./src/startup');
 const mailer = require('./src/mailer');
-const { euro, dateLong, typeLabel, escapeHtml, taxNote, organizerLine, orderLines, ticketLabels } = require('./src/format');
+const { ticketsPdf } = require('./src/pdf');
+const { euro, dateLong, typeLabel, escapeHtml, taxNote, organizerLine, orderLines, ticketLabels, orderNo } = require('./src/format');
 
 const app = express();
 app.disable('x-powered-by');
@@ -161,12 +162,16 @@ function plainPage(title, body) {
 }
 
 async function fulfil(orderId, opts) {
-  const { order, changed } = store.markPaid(orderId, opts);
-  if (changed) {
-    try { await mailer.sendTickets(order); store.markEmailSent(order.id); }
-    catch (err) { console.error('[mail] Versand fehlgeschlagen für', order.id, err.message); }
-  }
+  const { order } = store.markPaid(orderId, opts);
+  await mailTickets(order.id);
   return order;
+}
+
+/** Verschickt die Ticket-Mail genau einmal. Klappt es nicht, bleibt die Bestellung bezahlt und es folgt später ein neuer Versuch. */
+async function mailTickets(orderId) {
+  if (!store.claimMail(orderId)) return;
+  try { await mailer.sendTickets(store.getOrder(orderId)); store.markEmailSent(orderId); }
+  catch (err) { console.error('[mail] Versand fehlgeschlagen für', orderId, err.message); }
 }
 
 // Die Bestellseite fragt alle paar Sekunden nach, bei Stripe reicht höchstens alle 3 Sekunden.
@@ -209,12 +214,25 @@ app.get('/api/order/:id', async (req, res) => {
   });
 });
 
+// Wie die Bestellseite: Der Link enthält die zufällige Bestell-ID (128 Bit) und ist damit nicht erratbar.
+app.get('/tickets/:id/pdf', async (req, res, next) => {
+  try {
+    const o = store.getOrder(req.params.id);
+    if (!o || o.status !== 'paid') return res.status(404).sendFile(pub('404.html'));
+    const pdf = await ticketsPdf(o);
+    res.type('pdf').setHeader('Content-Disposition', `inline; filename="jokes-and-tonic-${o.event.date}-${orderNo(o.id)}.pdf"`);
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader('X-Robots-Tag', 'noindex');
+    res.send(pdf);
+  } catch (err) { next(err); }
+});
+
 app.get('/qr/:id.png', async (req, res) => {
   // Nur für gültige Tickets; die Ticket-ID ist selbst das Geheimnis (96 Bit Zufall).
   const id = req.params.id;
   if (!/^[A-Za-z0-9_-]{16}$/.test(id)) return res.sendStatus(404);
   const t = require('./src/db').db.prepare(`SELECT status FROM tickets WHERE id = ?`).get(id);
-  if (!t || t.status !== 'valid') return res.sendStatus(404);
+  if (id !== mailer.SAMPLE_TICKET && t?.status !== 'valid') return res.sendStatus(404);
   res.type('png').setHeader('Cache-Control', 'private, max-age=86400');
   res.send(await mailer.qrPng(id));
 });
@@ -254,13 +272,15 @@ if (!config.isProduction && config.paymentProviders.includes('mock')) {
 
 app.get('/api/scan/events', requireRole('scan', 'admin'), (req, res) => {
   const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Berlin' });
-  const evs = store.allEvents().filter((e) => e.date >= today).slice(0, 4);
+  const from = new Date(Date.now() - 6 * 3600e3).toLocaleDateString('sv-SE', { timeZone: 'Europe/Berlin' }); // der Abend zählt bis 6 Uhr früh
+  const evs = store.allEvents().filter((e) => e.date >= from).slice(0, 4);
   res.json({ today, events: evs.map((e) => ({ id: e.id, date: e.date, label: dateLong(e.date) })) });
 });
 app.get('/api/scan/stats/:eventId', requireRole('scan', 'admin'), (req, res) => {
   const s = store.eventStats(req.params.eventId);
   if (!s) return res.status(404).json({ error: 'Termin nicht gefunden' });
-  res.json({ sold: s.sold, checkedIn: s.checkedIn, doorSales: s.doorSales, remaining: s.remaining, capacity: s.capacity });
+  res.json({ sold: s.sold, checkedIn: s.checkedIn, doorSales: s.doorSales, remaining: s.remaining, capacity: s.capacity,
+    closedAt: s.event.closed_at, summary: store.eventSummary(req.params.eventId) });
 });
 app.post('/api/scan', requireRole('scan', 'admin'), (req, res) => {
   res.json(store.checkIn(req.body.code, req.body.eventId));
@@ -274,38 +294,75 @@ app.post('/api/scan/door', requireRole('scan', 'admin'), (req, res, next) => {
   catch (err) { next(err); }
 });
 
+app.post('/api/scan/close', requireRole('scan', 'admin'), async (req, res, next) => {
+  try {
+    const id = req.body.eventId;
+    store.setClosed(id, true, hasSession(req, 'admin') ? 'admin' : 'scan');
+    // Wer gerade noch auf der Bezahlseite ist, kann nicht mehr bezahlen. Schon Bezahltes bleibt gültig.
+    await Promise.all(store.pendingOrders(id).map(async (orderId) => {
+      const o = store.getOrder(orderId);
+      if (!o.stripe_session) return store.cancelPending(orderId);
+      try { await stripe.sync(o, fulfil, { close: true }); }
+      catch (err) { console.error('[stripe] Abbruch fehlgeschlagen für', orderId, err.message); }
+    }));
+    res.json({ ok: true });
+  } catch (err) { next(err); }
+});
+
 // ---------- Admin ----------
+
+app.post('/api/admin/reopen', requireRole('admin'), (req, res, next) => {
+  try { store.setClosed(req.body.eventId, false, 'admin'); res.json({ ok: true }); }
+  catch (err) { next(err); }
+});
 
 app.get('/api/admin/overview', requireRole('admin'), (req, res) => {
   res.json({
     events: store.allEvents().map((e) => {
       const s = store.eventStats(e.id);
       return { id: e.id, label: dateLong(e.date), cancelled: !!e.cancelled, sold: s.sold, doorSales: s.doorSales,
-        remaining: s.remaining, revenue: s.revenueCents, checkedIn: s.checkedIn, byType: s.byType };
+        remaining: s.remaining, revenue: s.revenueCents, checkedIn: s.checkedIn, byType: s.byType,
+        closedAt: e.closed_at, summary: store.eventSummary(e.id), log: store.eventLog(e.id) };
     }),
     payments: config.paymentProviders, paymentsReady: payments.enabled().length > 0, stripeTest: config.stripe.testMode, mail: !!config.brevo.apiKey,
   });
 });
+const adminOrder = (o) => ({
+  id: o.id, no: orderNo(o.id), eventId: o.event_id, name: o.name, email: o.email, status: o.status, qty: o.qty, checkedIn: o.checked_in,
+  total: o.total_cents, provider: o.provider, createdAt: o.created_at, emailSent: !!o.email_sent_at, note: o.note,
+});
 app.get('/api/admin/orders/:eventId.csv', requireRole('admin'), (req, res) => {
-  const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  // Ein führendes = + - @ würde Excel als Formel ausführen
+  const q = (v) => `"${String(v ?? '').replace(/^(?=[=+\-@\t\r])/, "'").replace(/"/g, '""')}"`;
+  const when = (iso) => new Date(iso).toLocaleString('de-DE', { timeZone: 'Europe/Berlin', dateStyle: 'short', timeStyle: 'short' });
   const rows = store.listOrders(req.params.eventId).filter((o) => o.status === 'paid');
-  const csv = ['Bestellung;Name;E-Mail;Tickets;Eingecheckt;Summe;Zahlart;Datum;Notiz']
-    .concat(rows.map((o) => [o.id.slice(0, 8), o.name, o.email, o.qty, o.checked_in, (o.total_cents / 100).toFixed(2).replace('.', ','), o.provider, o.created_at, o.note].map(q).join(';')))
+  const csv = ['Bestellung;Name;E-Mail;Tickets;Eingecheckt;Summe;Zahlart;Datum;Notiz;Ticketcodes']
+    .concat(rows.map((o) => [orderNo(o.id), o.name, o.email, o.qty, o.checked_in, (o.total_cents / 100).toFixed(2).replace('.', ','), o.provider, when(o.created_at), o.note,
+      store.getOrder(o.id).tickets.map((t) => t.id).join(' ')].map(q).join(';')))
     .join('\r\n');
   res.type('text/csv; charset=utf-8').attachment(`gaesteliste-${req.params.eventId}.csv`).send('﻿' + csv);
 });
 app.get('/api/admin/orders/:eventId', requireRole('admin'), (req, res) => {
-  res.json(store.listOrders(req.params.eventId).map((o) => ({
-    id: o.id, name: o.name, email: o.email, status: o.status, qty: o.qty, checkedIn: o.checked_in,
-    total: o.total_cents, provider: o.provider, createdAt: o.created_at, emailSent: !!o.email_sent_at, note: o.note,
-  })));
+  res.json(store.listOrders(req.params.eventId).map(adminOrder));
+});
+// POST, damit Namen und E-Mail-Adressen nicht in Server-Logs landen
+app.post('/api/admin/search', requireRole('admin'), (req, res) => res.json(store.searchOrders(req.body.q).map(adminOrder)));
+app.post('/api/admin/testmail', requireRole('admin'), async (req, res, next) => {
+  try {
+    const email = String(req.body.email || '').trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) throw new store.UserError('Bitte gib eine gültige E-Mail-Adresse an.');
+    try { await mailer.sendTestMail(email, store.allEvents()[0]); }
+    catch (err) { throw new store.UserError(`Versand fehlgeschlagen: ${err.message}`, 502); }
+    res.json({ ok: true, outbox: !config.brevo.apiKey });
+  } catch (err) { next(err); }
 });
 app.post('/api/admin/resend/:orderId', requireRole('admin'), async (req, res, next) => {
   try {
     const o = store.getOrder(req.params.orderId);
     if (!o || o.status !== 'paid') throw new store.UserError('Nur bezahlte Bestellungen.');
     if (!o.email) throw new store.UserError('Keine E-Mail-Adresse hinterlegt.');
-    await mailer.sendTickets(o); store.markEmailSent(o.id);
+    try { await mailer.sendTickets(o); store.markEmailSent(o.id); }
+    catch (err) { throw new store.UserError(`Versand fehlgeschlagen: ${err.message}`, 502); }
     res.json({ ok: true });
   } catch (err) { next(err); }
 });
@@ -316,7 +373,7 @@ app.post('/api/admin/refund/:orderId', requireRole('admin'), async (req, res, ne
 app.post('/api/admin/guest', requireRole('admin'), async (req, res, next) => {
   try {
     const o = store.createGuestTickets(req.body);
-    if (o.email) { await mailer.sendTickets(o); store.markEmailSent(o.id); }
+    await mailTickets(o.id);
     res.json({ ok: true, orderId: o.id });
   } catch (err) { next(err); }
 });
@@ -349,6 +406,7 @@ app.use((err, req, res, _next) => {
 setInterval(() => {
   try { store.expireStale(); } catch (e) { console.error(e); }
   if (stripe.ready()) stripe.syncStale(fulfil).catch((e) => console.error(e));
+  (async () => { for (const id of store.mailsDue()) await mailTickets(id); })().catch((e) => console.error(e));
 }, 60 * 1000).unref();
 
 if (require.main === module) {

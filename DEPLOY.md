@@ -47,6 +47,9 @@ In Brevo unter **Absender, Domains** die Domain `jokesandtonic.de` hinzufügen. 
 
 - **SPF:** Brevo braucht auf geteilten IPs keinen SPF-Eintrag. Nur wenn auch über Strato-Postfächer gesendet wird, gehört genau einer dazu: `v=spf1 redirect=_spf.strato.com`.
 - **Reihenfolge:** Für die Domain gilt DMARC `p=reject`. Erst wenn Brevo die Domain als authentifiziert anzeigt, `BREVO_API_KEY`, `BREVO_LIST_ID` und `BREVO_DOI_TEMPLATE_ID` bei Render eintragen. Sonst werden die Mails abgewiesen.
+- **Prüfen:** `/admin` → **Testmail** an die eigene Adresse. Bei einem Fehler steht dort die Meldung von Brevo. Meldet Brevo eine unbekannte IP-Adresse, in Brevo unter **Sicherheit → Autorisierte IPs** die Adressen von Render freigeben.
+- **QR-Codes in der Mail** lädt das Mailprogramm von `BASE_URL`, weil Brevo keine per CID eingebetteten Bilder unterstützt. Deshalb muss `BASE_URL` erreichbar sein. Zusätzlich hängen sie als PNG und im PDF an.
+- **Fehlgeschlagene Ticket-Mails** versucht der Server mit wachsendem Abstand bis zu zehnmal. Im Admin steht solange „Mail fehlt“.
 - Ohne Brevo werden keine Mails verschickt, Tickets gibt es dann nur auf der Bestellseite. **Vor dem Live-Verkauf muss Brevo laufen.**
 
 ## 5. Testkauf
@@ -59,12 +62,22 @@ Karte `4242 4242 4242 4242`, beliebiges Datum in der Zukunft, beliebige Prüfzif
 - [ ] **Abbruch:** Bei Stripe auf „Zurück“, die Plätze sind sofort wieder frei.
 - [ ] **Scan:** `/scan` öffnen, QR-Code scannen: erst „Gültig“, beim zweiten Mal „Schon benutzt“. Die Shows sind 2027, deshalb im Scanner den passenden Termin wählen.
 - [ ] **Erstattung:** `/admin` → Termin anklicken → „Erstatten“. Der Scanner zeigt danach „Storniert“, die Plätze sind frei.
+- [ ] **Einlass schließen:** Im Scanner „Einlass schließen“, Abschluss ansehen, dann im Admin „Termin wieder öffnen“.
 
 ```bash
 node -e "const s=require('./src/store');console.log(s.confirmSignup(s.createSignup('test'+Date.now()+'@example.com').token).code.code)"
 ```
 
 ## 6. Auf Live umstellen
+
+Die Umstellung läuft nur über Variablen bei Render, am Code ändert sich nichts:
+
+| Variable | Wert |
+|---|---|
+| `BASE_URL` | `https://jokesandtonic.de` |
+| `STRIPE_SECRET_KEY` | Live-Schlüssel (`rk_live_…` oder `sk_live_…`) |
+| `STRIPE_WEBHOOK_SECRET` | Signing Secret des Live-Webhooks |
+| `BREVO_API_KEY`, `BREVO_LIST_ID`, `BREVO_DOI_TEMPLATE_ID` | aus Brevo |
 
 1. Im Stripe-Dashboard in den **Live-Modus** wechseln und den Webhook aus Schritt 2 noch einmal anlegen, mit `https://jokesandtonic.de/api/webhooks/stripe` und denselben Events.
 2. Bei Render `STRIPE_SECRET_KEY` und `STRIPE_WEBHOOK_SECRET` **zusammen** durch die Live-Werte ersetzen. Sicherer als `sk_live_…` ist ein eingeschränkter Schlüssel (`rk_live_…`) mit Schreibrecht für Checkout Sessions und Refunds.

@@ -105,7 +105,7 @@
     $('#ns-bar').style.width = `${Math.round((sold / ev.capacity) * 100)}%`;
     const st = $('#ns-status');
     st.className = 'ns-status' + (ev.soldOut ? ' out' : ev.remaining <= 10 ? ' low' : '');
-    st.textContent = ev.soldOut ? 'Ausverkauft' : !ev.salesOpen ? 'Nur Abendkasse' : `${ev.remaining} von ${ev.capacity} frei`;
+    st.textContent = ev.soldOut ? 'Ausverkauft' : ev.closed ? 'Beendet' : !ev.salesOpen ? 'Nur Abendkasse' : `${ev.remaining} von ${ev.capacity} frei`;
     const min = Math.min(...ev.types.filter((t) => t.remaining > 0).map((t) => t.price));
     $('#ns-price').textContent = ev.soldOut || !ev.salesOpen || !isFinite(min) ? '–' : `ab ${euro(min)}`;
     const cta = $('#ns-cta');
@@ -141,6 +141,7 @@
       let status;
       if (ev.cancelled) status = '<span class="left out">fällt aus</span>';
       else if (ev.soldOut) status = '<span class="left out">ausverkauft</span>';
+      else if (ev.closed) status = '<span class="left out">beendet</span>';
       else if (!ev.salesOpen) status = '<span class="left out">nur Abendkasse</span>';
       else status = `<span class="left ${ev.remaining <= 10 ? 'low' : ''}">${ev.remaining} frei</span>`;
       b.innerHTML = `<span class="wd">${p.wdl}</span><span class="d">${p.d}. ${MONTHS[p.m - 1]}</span>${status}`;

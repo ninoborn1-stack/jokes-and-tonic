@@ -10,9 +10,9 @@ Ticketverkauf für **Jokes & Tonic – Paderborn unfiltered** (KamPBar, einmal i
 |---|---|---|
 | Startseite | `/` | Termine (nächste 6), Ticketarten, Restplätze, ausverkauft-Anzeige, Bestellung |
 | Testzahlung | `/pay/mock/…` | nur lokal: simuliert eine erfolgreiche oder abgebrochene Zahlung |
-| Bestellung | `/bestellung/<id>` | Tickets mit QR-Codes (Link steht auch in der Mail) |
-| Einlass | `/scan` | Handy-Kamera scannt QR, zeigt **Gültig / Schon benutzt / Storniert / Falscher Tag / Ungültig**, Abendkasse-Zähler (+/–) |
-| Admin | `/admin` | Übersicht pro Termin, Bestellungen, Mail erneut senden, Erstatten, Gästeliste/Freitickets, CSV-Export |
+| Bestellung | `/bestellung/<id>` | Tickets mit QR-Codes und PDF (Link steht auch in der Mail) |
+| Einlass | `/scan` | Handy-Kamera scannt QR, zeigt **Gültig / Schon benutzt / Storniert / Falscher Tag / Ungültig**, Abendkasse-Zähler (+/–), „Einlass schließen“ mit Abschlussübersicht |
+| Admin | `/admin` | Übersicht und Abschluss pro Termin, Bestellungen mit Suche, PDF, Testmail, Mail erneut senden, Erstatten, Gästeliste/Freitickets, CSV-Export |
 | Rechtliches | `/impressum`, `/agb`, `/datenschutz` | Entwürfe, offene Punkte gelb markiert |
 
 Weitere Details:
@@ -25,7 +25,7 @@ Weitere Details:
 - **Umsatzsteuer:** Belege und Ticket-Mail zeigen „inkl. 7 % USt.“ mit Betrag (`vatRate` in `src/config.js`).
 - **Newsletter-Rabatt:** Nach dem Double-Opt-in bekommt jede E-Mail-Adresse einen persönlichen Code (20 %, einmal einlösbar, für max. 2 Normal- oder Ermäßigt-Tickets pro Bestellung, nicht mit Early Bird oder Rudelticket). Der Checkout zeigt, auf welche Tickets der Rabatt angerechnet wurde. Regeln in `newsletterDiscount` in `src/config.js`, Codefeld im Checkout.
 - **Tickets** sind nicht personalisiert, jeder QR-Code gilt genau einmal. Ein Fehlscan lässt sich im Scanner rückgängig machen.
-- **Mail:** Über Brevo (Transaktions-Mails), Absender „Jokes & Tonic“, Antworten an Helenes Gmail. Pro Ticket ein QR-Code als PNG-Anhang. Ohne `BREVO_API_KEY` landen alle Mails (Tickets, Bestätigung, Rabattcode) als `.eml` in `data/outbox/`.
+- **Mail:** Über Brevo (Transaktions-Mails), Absender „Jokes & Tonic“, Antworten an Helenes Gmail. Mit QR-Codes, PDF-Tickets und Kalendereintrag. Ohne `BREVO_API_KEY` landen alle Mails (Tickets, Bestätigung, Rabattcode) als `.eml` in `data/outbox/`.
 
 ## Lokal starten
 
@@ -89,6 +89,7 @@ src/store.js        Bestellungen, Kontingent, Einlass
 src/mailer.js       Mails über Brevo: Tickets, Double-Opt-in, Rabattcode
 src/payments.js     Zahlungsanbieter (stripe, lokal mock)
 src/stripe.js       Stripe Checkout, Webhook, Erstattung
+src/pdf.js          PDF-Tickets
 src/startup.js      Prüfung der Einstellungen vor dem Start in Produktion
 src/backup.js       tägliches Backup der Datenbank
 public/             Seiten, Styles, Bilder, Schriften (alles lokal, kein Google Fonts)

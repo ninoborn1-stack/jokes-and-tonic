@@ -34,4 +34,4 @@ services:
         sync: false
       # BASE_URL=https://jokesandtonic.de erst eintragen, wenn DNS und SSL stehen. Bis dahin gilt die onrender.com-Adresse.
       # Nach dem ersten Deploy im Dashboard unter Environment eintragen: STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET.
-      # Später: BREVO_API_KEY, BREVO_LIST_ID, BREVO_DOI_TEMPLATE_ID
+      # Für Ticket-Mails und Newsletter ebenfalls im Dashboard: BREVO_API_KEY, BREVO_LIST_ID, BREVO_DOI_TEMPLATE_ID

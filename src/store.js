@@ -29,7 +29,7 @@ function getEvent(id) {
 }
 
 function salesOpen(ev) {
-  if (!ev || ev.cancelled) return false;
+  if (!ev || ev.cancelled || ev.closed_at) return false;
   const close = new Date(ev.start_utc).getTime() - config.salesCloseMinutesBeforeStart * 60000;
   return Date.now() < close;
 }
@@ -53,7 +53,7 @@ function availability(ev) {
 function publicEvent(ev) {
   return {
     id: ev.id, date: ev.date, doors: ev.doors, start: ev.start,
-    cancelled: !!ev.cancelled, salesOpen: salesOpen(ev), ...availability(ev),
+    cancelled: !!ev.cancelled, closed: !!ev.closed_at, salesOpen: salesOpen(ev), ...availability(ev),
   };
 }
 
@@ -326,6 +326,23 @@ function markEmailSent(orderId) {
   db.prepare('UPDATE orders SET email_sent_at = ? WHERE id = ?').run(nowIso(), orderId);
 }
 
+/**
+ * Reserviert den nächsten Versandversuch der Ticket-Mail. Liefert false, wenn sie schon raus ist oder
+ * gerade ein anderer Versuch läuft. So verschickt ein wiederholter Webhook nie eine zweite Mail.
+ */
+function claimMail(orderId) {
+  return tx(() => {
+    const o = db.prepare(`SELECT mail_attempts FROM orders WHERE id = ? AND ${MAIL_DUE_SQL}`).get(orderId, nowIso());
+    if (!o) return false;
+    const n = o.mail_attempts + 1;
+    db.prepare('UPDATE orders SET mail_attempts = ?, mail_next_at = ? WHERE id = ?')
+      .run(n, new Date(Date.now() + 2 ** n * 60000).toISOString(), orderId); // 2, 4, 8 … Minuten
+    return true;
+  });
+}
+const MAIL_DUE_SQL = `status = 'paid' AND email <> '' AND email_sent_at IS NULL AND mail_attempts < 10 AND (mail_next_at IS NULL OR mail_next_at <= ?)`;
+const mailsDue = () => db.prepare(`SELECT id FROM orders WHERE ${MAIL_DUE_SQL}`).all(nowIso()).map((o) => o.id);
+
 // ---------- Einlass ----------
 
 function checkIn(code, eventId) {
@@ -336,6 +353,7 @@ function checkIn(code, eventId) {
     const t = db.prepare(`SELECT t.*, o.name, o.status AS order_status FROM tickets t JOIN orders o ON o.id = t.order_id WHERE t.id = ?`).get(m[1]);
     if (!t) return { result: 'invalid', message: 'Ticket unbekannt' };
     const ticket = { id: t.id, type: t.type, typeLabel: typeLabel(t.type), name: t.name, eventId: t.event_id };
+    if (getEvent(eventId || t.event_id)?.closed_at) return { result: 'closed', message: 'Für diesen Termin ist der Einlass beendet.' };
     if (t.order_status === 'refunded') return { result: 'refunded', message: 'Das Geld wurde erstattet, kein Einlass.', ticket };
     if (t.status !== 'valid') return { result: 'invalid', message: 'Ticket nicht bezahlt oder storniert', ticket };
     if (eventId && t.event_id !== eventId) return { result: 'wrong_event', message: `Ticket gilt für ${t.event_id}`, ticket };
@@ -347,7 +365,7 @@ function checkIn(code, eventId) {
 }
 
 function undoCheckIn(ticketId) {
-  db.prepare('UPDATE tickets SET checked_in_at = NULL WHERE id = ?').run(String(ticketId));
+  db.prepare('UPDATE tickets SET checked_in_at = NULL WHERE id = ? AND event_id NOT IN (SELECT id FROM events WHERE closed_at IS NOT NULL)').run(String(ticketId));
 }
 
 function eventStats(eventId) {
@@ -367,11 +385,40 @@ function adjustDoorSales(eventId, delta) {
   return tx(() => {
     const ev = getEvent(eventId);
     if (!ev) throw new UserError('Termin nicht gefunden.', 404);
+    if (ev.closed_at) throw new UserError('Der Einlass ist geschlossen.', 409);
     const next = Math.max(0, ev.door_sales + Math.sign(delta));
     if (delta > 0 && availability(ev).remaining === 0) throw new UserError('Ausverkauft – kein Platz mehr frei.', 409);
     db.prepare('UPDATE events SET door_sales = ? WHERE id = ?').run(next, eventId);
     return next;
   });
+}
+
+/** Schließt den Abend (Einlass, Abendkasse, Online-Verkauf) oder öffnet ihn wieder. Beides wird protokolliert. */
+function setClosed(eventId, closed, role) {
+  return tx(() => {
+    const ev = getEvent(eventId);
+    if (!ev) throw new UserError('Termin nicht gefunden.', 404);
+    if (!!ev.closed_at === closed) return false;
+    const at = nowIso();
+    db.prepare('UPDATE events SET closed_at = ? WHERE id = ?').run(closed ? at : null, eventId);
+    db.prepare('INSERT INTO event_log (event_id, action, role, at) VALUES (?, ?, ?, ?)').run(eventId, closed ? 'closed' : 'reopened', role, at);
+    return true;
+  });
+}
+const eventLog = (eventId) => db.prepare('SELECT action, role, at FROM event_log WHERE event_id = ? ORDER BY rowid').all(eventId);
+const pendingOrders = (eventId) => db.prepare(`SELECT id FROM orders WHERE event_id = ? AND status = 'pending'`).all(eventId).map((o) => o.id);
+
+/** Abschlussübersicht eines Abends. Die Abendkasse wird nur gezählt, ihr Umsatz ist Anzahl × Abendkassenpreis. */
+function eventSummary(eventId) {
+  const ev = getEvent(eventId);
+  const r = db.prepare(`SELECT COUNT(*) AS total, COALESCE(SUM(type = 'guest'), 0) AS guests,
+      COALESCE(SUM(checked_in_at IS NOT NULL), 0) AS checkedIn, COALESCE(SUM(price_cents), 0) AS revenue
+      FROM tickets WHERE event_id = ? AND status = 'valid'`).get(eventId);
+  const doorRevenue = ev.door_sales * config.boxOffice.price;
+  return {
+    online: r.total - r.guests, guests: r.guests, door: ev.door_sales, checkedIn: r.checkedIn, noShows: r.total - r.checkedIn,
+    onlineRevenue: r.revenue, doorRevenue, totalRevenue: r.revenue + doorRevenue,
+  };
 }
 
 /** Freitickets (Gästeliste), werden direkt gültig und belegen einen Platz. */
@@ -394,10 +441,20 @@ function createGuestTickets({ eventId, name, email, qty }) {
   });
 }
 
-function listOrders(eventId) {
-  return db.prepare(`SELECT o.*, (SELECT COUNT(*) FROM tickets t WHERE t.order_id = o.id) AS qty,
+const ORDERS_SQL = `SELECT o.*, (SELECT COUNT(*) FROM tickets t WHERE t.order_id = o.id) AS qty,
       (SELECT COUNT(*) FROM tickets t WHERE t.order_id = o.id AND t.checked_in_at IS NOT NULL) AS checked_in
-      FROM orders o WHERE o.event_id = ? AND o.status IN ('paid','pending','refunded') ORDER BY o.created_at DESC`).all(eventId);
+      FROM orders o WHERE o.status IN ('paid','pending','refunded')`;
+const listOrders = (eventId) => db.prepare(`${ORDERS_SQL} AND o.event_id = ? ORDER BY o.created_at DESC`).all(eventId);
+
+/** Sucht über alle Termine nach Name, E-Mail, Bestellnummer oder Ticketcode. */
+function searchOrders(q) {
+  q = String(q || '').trim().replace(/^JT1:/i, '').toLowerCase();
+  if (q.length < 2) return [];
+  // SQLite kann Umlaute nicht kleinschreiben, deshalb vergleicht JavaScript.
+  const codes = new Map();
+  for (const t of db.prepare('SELECT id, order_id FROM tickets').all()) codes.set(t.order_id, `${codes.get(t.order_id) || ''} ${t.id}`);
+  return db.prepare(`${ORDERS_SQL} ORDER BY o.created_at DESC`).all()
+    .filter((o) => [o.name, o.email, o.id.slice(0, 8), codes.get(o.id)].some((v) => String(v || '').toLowerCase().includes(q))).slice(0, 50);
 }
 
 function allEvents() {
@@ -405,6 +462,7 @@ function allEvents() {
 }
 
 module.exports = {
+  claimMail, mailsDue, setClosed, eventLog, pendingOrders, eventSummary, searchOrders,
   UserError, attachSession, staleSessions, orderByPayment, markRefunded, notePartialRefund, typeById, getEvent, publicEvent, upcomingEvents, createOrder, getOrder, markPaid,
   cancelPending, expireStale, markEmailSent, checkIn, undoCheckIn, eventStats, adjustDoorSales,
   createGuestTickets, listOrders, allEvents, priceOrder, checkDiscount, createSignup, confirmSignup, markCodeSent,

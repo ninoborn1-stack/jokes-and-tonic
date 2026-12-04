@@ -12,6 +12,7 @@
   <main class="narrow">
     <a class="brand" href="/"><img src="/img/logos/jokes-tonic-small.webp" alt="Jokes &amp; Tonic – Startseite" width="420" height="169"></a>
     <div id="out" class="card" style="margin-top:20px"><p class="muted">Bestellung wird geladen …</p></div>
+    <a class="btn block" href="/" style="margin-top:16px">Zur Startseite</a>
   </main>
   <script>
     const started = Date.now();
@@ -28,6 +29,7 @@
         out.innerHTML = `<h1 class="neon" style="font-size:2.4rem">Danke, ${esc(o.name)}!</h1>${head}
           <p>${o.emailSent ? `Deine Tickets sind per E-Mail an <b>${esc(o.email)}</b> unterwegs.` : 'Hier sind deine Tickets.'}
           Zeig die QR-Codes am Einlass. Jeder Code gilt einmal.</p>
+          <a class="btn primary block" href="/tickets/${encodeURIComponent(o.id)}/pdf" download><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></svg>Ticket als PDF herunterladen</a>
           <p class="muted" style="font-size:.9rem">Tipp: Mach einen Screenshot oder speicher dir diese Seite.</p>
           <div class="tickets-list">${o.tickets.map((t, i) => `
             <div class="ticket-card">
