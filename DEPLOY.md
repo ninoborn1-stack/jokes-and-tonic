@@ -48,6 +48,9 @@ In Brevo unter **Absender, Domains** die Domain `jokesandtonic.de` hinzufügen. 
 - **SPF:** Brevo braucht auf geteilten IPs keinen SPF-Eintrag. Nur wenn auch über Strato-Postfächer gesendet wird, gehört genau einer dazu: `v=spf1 redirect=_spf.strato.com`.
 - **Reihenfolge:** Für die Domain gilt DMARC `p=reject`. Erst wenn Brevo die Domain als authentifiziert anzeigt, `BREVO_API_KEY`, `BREVO_LIST_ID` und `BREVO_DOI_TEMPLATE_ID` bei Render eintragen. Sonst werden die Mails abgewiesen.
 - **Prüfen:** `/admin` → **Testmail** an die eigene Adresse. Bei einem Fehler steht dort die Meldung von Brevo. Meldet Brevo eine unbekannte IP-Adresse, in Brevo unter **Sicherheit → Autorisierte IPs** die Adressen von Render freigeben.
+- **Vorlage der Bestätigungsmail:** muss aktiv sein und in ihren Einstellungen das Tag `optin` haben. Der Button-Link ist `{{ params.DOIurl }}`, damit er danach zur Seite mit dem Rabattcode führt.
+- **Newsletter prüfen:** `/admin` → **Brevo-Diagnose** zeigt Liste, Vorlage und die letzten Fehler von Brevo. In der Render-Shell löst `npm run newsletter-test -- name@example.com` eine Anmeldung aus und zeigt die Antwort von Brevo.
+- **Rabattcode:** Der Bestätigungslink öffnet `/newsletter/bestaetigt/<Token>`. Diese Seite erzeugt den Code und verschickt ihn per Mail, ein Brevo-Webhook ist nicht nötig. Lehnt Brevo das Double-Opt-in ab oder ist die Adresse schon angemeldet, verschickt der Server die Bestätigungsmail selbst.
 - **QR-Codes in der Mail** lädt das Mailprogramm von `BASE_URL`, weil Brevo keine per CID eingebetteten Bilder unterstützt. Deshalb muss `BASE_URL` erreichbar sein. Zusätzlich hängen sie als PNG und im PDF an.
 - **Fehlgeschlagene Ticket-Mails** versucht der Server mit wachsendem Abstand bis zu zehnmal. Im Admin steht solange „Mail fehlt“.
 - Ohne Brevo werden keine Mails verschickt, Tickets gibt es dann nur auf der Bestellseite. **Vor dem Live-Verkauf muss Brevo laufen.**

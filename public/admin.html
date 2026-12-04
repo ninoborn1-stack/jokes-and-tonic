@@ -94,6 +94,11 @@
         </div>
         <p class="muted" id="testmail-msg" role="status"></p>
       </form>
+
+      <section class="card" id="brevo">
+        <div class="orders-head"><h3 style="margin:0">Brevo-Diagnose</h3><button class="btn small" id="brevo-check">Brevo prüfen</button></div>
+        <div id="brevo-out" role="status" style="overflow-wrap:anywhere"><p class="muted">Prüft Newsletter-Liste und Vorlage und zeigt die letzten Fehler von Brevo.</p></div>
+      </section>
     </div>
   </main>
 
@@ -217,6 +222,18 @@
           const d = await api('/api/admin/testmail', { email: f.email.value });
           msg.textContent = d.outbox ? 'Kein Brevo-Zugang: Die Mail liegt als Datei in data/outbox.' : 'Gesendet. Schau auch im Spam-Ordner nach.';
         } catch (err) { msg.textContent = err.message; }
+      });
+
+      $('#brevo-check').addEventListener('click', async (e) => {
+        const b = e.currentTarget;
+        b.disabled = true;
+        try {
+          const d = await api('/api/admin/brevo');
+          $('#brevo-out').innerHTML = d.checks.map((c) => `<p><span class="badge ${c.ok ? '' : 'bad'}">${c.ok ? 'OK' : 'Fehler'}</span> ${esc(c.text)}</p>`).join('')
+            + `<h4 style="margin-bottom:0">Letzte Fehler seit dem Serverstart</h4>`
+            + (d.errors.length ? d.errors.map((x) => `<p class="muted" style="font-size:.9rem">${when(x.at)} Uhr: ${esc(x.message)}</p>`).join('') : '<p class="muted">Keine.</p>');
+        } catch (err) { $('#brevo-out').innerHTML = `<p class="error">${esc(err.message)}</p>`; }
+        b.disabled = false;
       });
 
       fetch('/api/session/admin').then((r) => r.json()).then((s) => s.ok ? load() : ($('#login').hidden = false));

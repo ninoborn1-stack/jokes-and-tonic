@@ -94,24 +94,50 @@ function ticketMailText(order) {
   ].join('\n');
 }
 
+// Letzte Fehler von Brevo für die Diagnose im Admin (bis zum nächsten Neustart, dauerhaft stehen sie im Server-Log).
+const brevoErrors = [];
+
+/** Aufruf der Brevo-API. Fehler landen mit Status und Antwort im Log, aber ohne API-Key und ohne E-Mail-Adressen. */
+async function brevo(route, body, { expected = [] } = {}) {
+  const fail = (status, detail) => {
+    const mask = (v) => v.replace(/[^\s"'/<>]+(@|%40)[^\s"'/<>]+/g, '[E-Mail]');
+    const message = mask(`Brevo ${status}: ${detail}`.slice(0, 600));
+    if (!expected.includes(status)) {
+      const entry = `${body ? 'POST' : 'GET'} ${mask(route)} → ${message}`;
+      console.error('[brevo]', entry);
+      brevoErrors.unshift({ at: new Date().toISOString(), message: entry });
+      brevoErrors.length = Math.min(brevoErrors.length, 10);
+    }
+    return new Error(message);
+  };
+  let res; let text;
+  try {
+    res = await fetch(BREVO_API + route, {
+      method: body ? 'POST' : 'GET',
+      signal: AbortSignal.timeout(15000),
+      headers: { 'api-key': config.brevo.apiKey, Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+    text = await res.text();
+  } catch (err) { throw fail('nicht erreichbar', err.message); }
+  if (!res.ok) throw fail(res.status, text);
+  let data = {};
+  try { data = JSON.parse(text); } catch { /* 204 hat keinen Inhalt */ }
+  return { status: res.status, text, data };
+}
+
 /** Schickt eine Mail über Brevo oder legt sie (ohne API-Key) als .eml in data/outbox ab. */
 async function deliver({ to, toName, subject, text, html, attachments = [], tag }) {
   if (config.brevo.apiKey) {
-    const res = await fetch(`${BREVO_API}/smtp/email`, {
-      method: 'POST',
-      signal: AbortSignal.timeout(15000),
-      headers: { 'api-key': config.brevo.apiKey, 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({
-        sender: { name: config.mail.fromName, email: config.mail.fromEmail },
-        to: [{ email: to, ...(toName ? { name: toName } : {}) }],
-        replyTo: { email: config.mail.replyTo },
-        subject, textContent: text, htmlContent: html,
-        ...(attachments.length ? { attachment: attachments.map((a) => ({ name: a.filename, content: a.content.toString('base64') })) } : {}),
-        ...(tag ? { tags: [tag] } : {}),
-      }),
+    const { data } = await brevo('/smtp/email', {
+      sender: { name: config.mail.fromName, email: config.mail.fromEmail },
+      to: [{ email: to, ...(toName ? { name: toName } : {}) }],
+      replyTo: { email: config.mail.replyTo },
+      subject, textContent: text, htmlContent: html,
+      ...(attachments.length ? { attachment: attachments.map((a) => ({ name: a.filename, content: a.content.toString('base64') })) } : {}),
+      ...(tag ? { tags: [tag] } : {}),
     });
-    if (!res.ok) throw new Error(`Brevo ${res.status}: ${(await res.text()).slice(0, 200)}`);
-    return res.json();
+    return data;
   }
   const info = await fileTransport.sendMail({
     from: { name: config.mail.fromName, address: config.mail.fromEmail },
@@ -186,28 +212,77 @@ function sendDiscountCode({ email, code, percent }) {
   return deliver({ to: email, tag: 'rabattcode', subject: `Dein ${percent} %-Code für Jokes & Tonic`, text, html });
 }
 
+/** Eigene Bestätigungsmail. Der Link führt direkt auf die Seite mit dem Rabattcode. */
+function sendConfirmLink(email, confirmUrl) {
+  const html = `<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0;background:#0b0612;color:#f5f3ff;font-family:Helvetica,Arial,sans-serif">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#0b0612"><tr><td align="center" style="padding:24px 12px">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:520px;background:#150b24;border:1px solid #3b2066;border-radius:16px">
+    ${mailHead()}
+    <tr><td style="padding:16px 24px 28px;text-align:center;font-size:15px;line-height:1.55">
+      Bitte bestätige, dass du den Newsletter von Jokes &amp; Tonic bekommen möchtest.
+      <p style="margin:22px 0"><a href="${confirmUrl}" style="display:inline-block;background:#e879f9;color:#160818;text-decoration:none;font-weight:700;padding:12px 22px;border-radius:999px">Anmeldung bestätigen</a></p>
+      <div style="font-size:13px;color:#c4b5fd">Du hast dich nicht angemeldet? Dann ignorier diese Mail einfach.</div>
+    </td></tr>
+    <tr><td style="padding:0 24px 24px;font-size:12px;color:#a78bfa;text-align:center">${escapeHtml(organizerLine())}<br><br>${mailFoot()}</td></tr>
+  </table></td></tr></table></body></html>`;
+  const text = [
+    'Bitte bestätige, dass du den Newsletter von Jokes & Tonic bekommen möchtest:', confirmUrl, '',
+    'Du hast dich nicht angemeldet? Dann ignorier diese Mail einfach.', '', organizerLine(),
+  ].join('\n');
+  return deliver({ to: email, tag: 'newsletter-optin', subject: 'Bitte bestätige deine Newsletter-Anmeldung', text, html });
+}
+
 /**
- * Startet das Double-Opt-in. Mit Brevo verschickt Brevo die Bestätigungsmail und leitet danach auf confirmUrl um.
- * Ohne Brevo-Key landet eine Vorschau der Bestätigungsmail im Outbox-Ordner.
+ * Startet das Double-Opt-in. Brevo verschickt die Bestätigungsmail (Vorlage) und leitet danach auf confirmUrl um.
+ * Steht die Adresse schon in der Liste oder lehnt Brevo den Aufruf ab, verschickt der Server die Bestätigungsmail selbst.
+ * So kommt auch bei doppelter Anmeldung eine Mail an, und niemand sieht von außen, wer schon angemeldet ist.
  */
 async function startDoubleOptIn(email, confirmUrl) {
   const b = config.brevo;
+  let reason = 'Kein BREVO_API_KEY (Demo-Modus)';
   if (b.apiKey) {
-    if (!b.newsletterListId || !b.doiTemplateId) throw new Error('BREVO_LIST_ID und BREVO_DOI_TEMPLATE_ID fehlen.');
-    const res = await fetch(`${BREVO_API}/contacts/doubleOptinConfirmation`, {
-      method: 'POST',
-      headers: { 'api-key': b.apiKey, 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ email, includeListIds: [b.newsletterListId], templateId: b.doiTemplateId, redirectionUrl: confirmUrl }),
-    });
-    if (!res.ok) throw new Error(`Brevo ${res.status}: ${(await res.text()).slice(0, 200)}`);
-    return { demo: false };
+    if (!b.newsletterListId || !b.doiTemplateId) throw new Error('BREVO_LIST_ID und BREVO_DOI_TEMPLATE_ID fehlen oder sind keine Zahlen.');
+    const known = await brevo(`/contacts/${encodeURIComponent(email)}`, null, { expected: [404] }).catch(() => null);
+    if (known?.data.listIds?.includes(b.newsletterListId)) reason = 'Adresse steht schon in der Newsletter-Liste';
+    else {
+      try {
+        const r = await brevo('/contacts/doubleOptinConfirmation', { email, includeListIds: [b.newsletterListId], templateId: b.doiTemplateId, redirectionUrl: confirmUrl });
+        return { demo: false, via: 'brevo', detail: `Brevo ${r.status}: ${r.text || '(leer)'}` };
+      } catch (err) { reason = err.message; }
+    }
   }
-  await deliver({
-    to: email, tag: 'newsletter-optin', subject: 'Bitte bestätige deine Anmeldung (Vorschau)',
-    text: `Bitte bestätige deine Newsletter-Anmeldung:\n${confirmUrl}`,
-    html: `<p>Bitte bestätige deine Newsletter-Anmeldung:</p><p><a href="${confirmUrl}">Anmeldung bestätigen</a></p>`,
-  });
-  return { demo: true };
+  await sendConfirmLink(email, confirmUrl);
+  return { demo: !b.apiKey, via: 'server', detail: reason };
 }
 
-module.exports = { SAMPLE_TICKET, sendTestMail, eventIcs, discountRulesText, sendTickets, sendDiscountCode, startDoubleOptIn, deliver, qrPng, qrPayload, ticketMailHtml };
+/** Nimmt eine bestätigte Adresse in die Newsletter-Liste auf. Vorhandene Kontakte werden aktualisiert. */
+async function addToNewsletter(email) {
+  if (!config.brevo.apiKey) return;
+  await brevo('/contacts', { email, listIds: [config.brevo.newsletterListId], updateEnabled: true, emailBlacklisted: false });
+}
+
+/** Prüft Newsletter-Liste und Double-Opt-in-Vorlage in Brevo. */
+async function brevoDiagnosis() {
+  const b = config.brevo;
+  if (!b.apiKey) return [{ ok: false, text: 'BREVO_API_KEY fehlt.' }];
+  const checks = [];
+  const add = (ok, text) => checks.push({ ok, text });
+  if (!b.newsletterListId) add(false, 'BREVO_LIST_ID fehlt oder ist keine Zahl.');
+  else {
+    try { add(true, `Liste ${b.newsletterListId} gefunden: ${(await brevo(`/contacts/lists/${b.newsletterListId}`)).data.name}`); }
+    catch (err) { add(false, `Liste ${b.newsletterListId}: ${err.message}`); }
+  }
+  if (!b.doiTemplateId) add(false, 'BREVO_DOI_TEMPLATE_ID fehlt oder ist keine Zahl.');
+  else {
+    try {
+      const t = (await brevo(`/smtp/templates/${b.doiTemplateId}`)).data;
+      add(!!t.isActive, `Vorlage ${b.doiTemplateId} (${t.name}) ist ${t.isActive ? 'aktiv' : 'nicht aktiv'}.`);
+      add(!!t.doiTemplate, t.doiTemplate ? 'Brevo erkennt sie als Double-Opt-in-Vorlage.' : 'Brevo erkennt sie nicht als Double-Opt-in-Vorlage. In den Einstellungen der Vorlage das Tag „optin“ eintragen.');
+      const redirect = /params\.DOIurl/i.test(t.htmlContent || '');
+      add(redirect, redirect ? 'Der Bestätigungslink führt zur Seite mit dem Rabattcode.' : 'In der Vorlage fehlt {{ params.DOIurl }}. Den Link des Buttons darauf ändern, sonst führt er nicht sicher zur Seite mit dem Rabattcode.');
+    } catch (err) { add(false, `Vorlage ${b.doiTemplateId}: ${err.message}`); }
+  }
+  return checks;
+}
+
+module.exports = { SAMPLE_TICKET, sendTestMail, eventIcs, discountRulesText, sendTickets, sendDiscountCode, startDoubleOptIn, addToNewsletter, brevoDiagnosis, brevoErrors, deliver, qrPng, qrPayload, ticketMailHtml };

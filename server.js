@@ -140,16 +140,18 @@ app.get('/newsletter/bestaetigt/:token', async (req, res, next) => {
   try {
     const r = store.confirmSignup(req.params.token);
     if (!r) return res.status(404).send(plainPage('Link ungültig', '<p>Diesen Bestätigungslink kennen wir nicht. Melde dich bitte noch einmal an.</p><a class="btn" href="/#newsletter">Zum Newsletter</a>'));
+    if (r.first) await mailer.addToNewsletter(r.email).catch(() => {}); // Fehler stehen im Log und in der Brevo-Diagnose
     let body = '<p>Danke, deine Anmeldung ist bestätigt. Ab jetzt erfährst du als Erste:r, wer auf der Bühne steht.</p>';
     if (r.code) {
-      if (!r.code.sent_at) {
-        try { await mailer.sendDiscountCode({ email: r.email, code: r.code.code, percent: r.code.percent }); store.markCodeSent(r.code.code); }
+      let mailed = !!r.code.sent_at;
+      if (!mailed) {
+        try { await mailer.sendDiscountCode({ email: r.email, code: r.code.code, percent: r.code.percent }); store.markCodeSent(r.code.code); mailed = true; }
         catch (err) { console.error('[mail] Rabattcode nicht verschickt für', r.code.code, err.message); }
       }
       body += r.code.used_at
         ? '<p class="muted">Deinen Rabattcode hast du schon eingelöst.</p>'
         : `<p>Dein persönlicher Code für ${r.code.percent} % Rabatt:</p><p class="code-box">${escapeHtml(r.code.code)}</p>
-           <p class="muted">Wir haben ihn dir auch per Mail geschickt. Gib ihn im Checkout ins Feld „Rabattcode“ ein. ${escapeHtml(mailer.discountRulesText())}</p>`;
+           <p class="muted">${mailed ? 'Wir haben ihn dir auch per Mail geschickt.' : 'Bitte notier ihn dir, die Mail ließ sich gerade nicht verschicken.'} Gib ihn im Checkout ins Feld „Rabattcode“ ein. ${escapeHtml(mailer.discountRulesText())}</p>`;
     }
     res.send(plainPage('Anmeldung bestätigt', body + '<a class="btn primary" href="/#tickets">Zu den Tickets</a>'));
   } catch (err) { next(err); }
@@ -347,6 +349,10 @@ app.get('/api/admin/orders/:eventId', requireRole('admin'), (req, res) => {
 });
 // POST, damit Namen und E-Mail-Adressen nicht in Server-Logs landen
 app.post('/api/admin/search', requireRole('admin'), (req, res) => res.json(store.searchOrders(req.body.q).map(adminOrder)));
+app.get('/api/admin/brevo', requireRole('admin'), async (req, res, next) => {
+  try { res.json({ checks: await mailer.brevoDiagnosis(), errors: mailer.brevoErrors }); }
+  catch (err) { next(err); }
+});
 app.post('/api/admin/testmail', requireRole('admin'), async (req, res, next) => {
   try {
     const email = String(req.body.email || '').trim();

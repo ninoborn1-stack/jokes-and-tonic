@@ -232,7 +232,7 @@ test('Newsletter: Double-Opt-in → persönlicher 20 %-Code per Mail', async () 
   assert.equal((await r.json()).demo, true);
   const optin = fs.readdirSync(path.join(tmp, 'outbox')).filter((f) => f.includes('newsletter-optin'));
   assert.equal(optin.length, 1);
-  const link = fs.readFileSync(path.join(tmp, 'outbox', optin[0]), 'utf8').match(/\/newsletter\/bestaetigt\/([A-Za-z0-9_-]+)/);
+  const link = fs.readFileSync(path.join(tmp, 'outbox', optin[0]), 'utf8').replace(/=\r?\n/g, '').match(/\/newsletter\/bestaetigt\/([A-Za-z0-9_-]+)/);
   assert.ok(link, 'Bestätigungslink in der Mail');
   assert.equal(db.prepare('SELECT COUNT(*) n FROM discount_codes').get().n, 0, 'vor der Bestätigung noch kein Code');
 

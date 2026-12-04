@@ -174,7 +174,7 @@ function confirmSignup(token) {
       row = db.prepare('SELECT * FROM discount_codes WHERE code = ?').get(code);
       created = true;
     }
-    return { email: s.email, code: row || null, created };
+    return { email: s.email, code: row || null, created, first: !s.confirmed_at };
   });
 }
 
