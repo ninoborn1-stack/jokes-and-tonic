@@ -157,10 +157,11 @@ app.get('/newsletter/bestaetigt/:token', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+const LEGAL_FOOTER = '<footer class="mini"><a href="/">Startseite</a><a href="/impressum">Impressum</a><a href="/datenschutz">Datenschutz</a><a href="/agb">AGB</a></footer>';
 function plainPage(title, body) {
   return `<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="robots" content="noindex"><title>${escapeHtml(title)} · Jokes &amp; Tonic</title><link rel="stylesheet" href="/styles.css"></head>
-    <body class="plain"><main class="narrow card"><h1>${escapeHtml(title)}</h1>${body}</main></body></html>`;
+    <body class="plain"><main class="narrow card"><h1>${escapeHtml(title)}</h1>${body}</main>${LEGAL_FOOTER}</body></html>`;
 }
 
 async function fulfil(orderId, opts) {
@@ -405,7 +406,7 @@ app.use((err, req, res, _next) => {
   if (status >= 500) console.error(err);
   const message = status < 500 || err instanceof store.UserError ? err.message : 'Da ist etwas schiefgelaufen. Bitte versuch es nochmal.';
   if (req.path.startsWith('/api/')) return res.status(status).json({ error: message });
-  res.status(status).send(`<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/styles.css"><body class="plain"><main class="narrow card"><h1>Hoppla</h1><p>${escapeHtml(message)}</p><a class="btn" href="/">Zur Startseite</a></main></body>`);
+  res.status(status).send(`<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/styles.css"><body class="plain"><main class="narrow card"><h1>Hoppla</h1><p>${escapeHtml(message)}</p><a class="btn" href="/">Zur Startseite</a></main>${LEGAL_FOOTER}</body>`);
 });
 
 // Abgelaufene Reservierungen regelmäßig freigeben

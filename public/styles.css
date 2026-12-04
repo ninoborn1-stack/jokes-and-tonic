@@ -321,10 +321,15 @@ footer a { color: var(--muted); }
 /* ---------- Schlichte Seiten (Rechtliches, Bestellung) ---------- */
 body.plain { min-height: 100vh; }
 .legal { width: min(760px, 100% - 32px); margin: 40px auto 80px; }
-.legal h1 { font-size: 3rem; }
+.legal h1 { font-size: clamp(1.7rem, 9vw, 3rem); margin-top: 1em; }
 .legal h2 { font-size: 1.8rem; margin-top: 1.6em; }
 .legal p, .legal li { color: #d8d4e0; }
-.todo { background: rgba(251, 191, 36, .12); color: var(--warn); padding: 1px 6px; border-radius: 4px; }
+.legal h3 { font-size: 1.25rem; margin: 1.6em 0 .4em; }
+.legal ul { padding-left: 1.2em; }
+.legal li { margin-bottom: .6em; }
+.legal a { overflow-wrap: anywhere; }
+footer.mini { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 18px; padding: 24px 16px 32px; }
+.legal-note { margin: 0 0 16px; font-size: .85rem; color: var(--muted); }
 .total { font-size: 1.2rem; font-weight: 600; }
 
 .tickets-list { display: grid; gap: 16px; margin-top: 20px; }

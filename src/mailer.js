@@ -4,7 +4,7 @@ const nodemailer = require('nodemailer');
 const config = require('./config');
 const { qrPayload, qrPng } = require('./qr');
 const { ticketsPdf } = require('./pdf');
-const { euro, dateLong, escapeHtml, taxNote, organizerLine, orderLines, ticketLabels, orderNo } = require('./format');
+const { euro, dateLong, escapeHtml, taxNote, organizerLine, legalLinks, NO_WITHDRAWAL, orderLines, ticketLabels, orderNo } = require('./format');
 
 // Versand über Brevo (Transaktions-Mails). Ohne BREVO_API_KEY werden Mails als .eml in data/outbox gespeichert.
 const outbox = path.join(config.dataDir, 'outbox');
@@ -16,7 +16,9 @@ const siteHost = () => config.baseUrl.replace(/^https?:\/\//, '');
 const mailHead = () => `<tr><td style="padding:28px 24px 8px;text-align:center">
       <a href="${config.baseUrl}" style="color:#e879f9;text-decoration:none;font-size:30px;font-weight:800;letter-spacing:1px"><img src="${config.baseUrl}/img/logos/jokes-tonic-mail.png" width="260" alt="JOKES &amp; TONIC" style="display:block;margin:0 auto;border:0;max-width:100%;height:auto"></a>
     </td></tr>`;
-const mailFoot = () => `<a href="${config.baseUrl}" style="color:#e879f9">${escapeHtml(siteHost())}</a>`;
+const mailFoot = () => `<a href="${config.baseUrl}" style="color:#e879f9">${escapeHtml(siteHost())}</a><br>${legalLinks().map((l) => `<a href="${l.url}" style="color:#c4b5fd">${l.label}</a>`).join(' · ')}`;
+const contactLine = () => `Fragen: ${config.organizer.email}, Telefon ${config.organizer.phone}`;
+const legalText = () => legalLinks().map((l) => `${l.label}: ${l.url}`).join('\n');
 
 /** Kalendereintrag (.ics) für den Abend. Das Ende ist geschätzt: zwei Stunden nach Beginn. */
 function eventIcs(ev) {
@@ -67,8 +69,9 @@ function ticketMailHtml(order, { inline = true } = {}) {
       ${escapeHtml(taxNote(order.total_cents))}<br>
       <a href="${orderUrl}" style="color:#e879f9">Tickets online ansehen</a><br><br>
       Einlass ab 18 Jahren. Fotografieren ist erlaubt, Filmen nicht.<br>
-      Tickets sind übertragbar, eine Rückerstattung ist nicht möglich.<br>
-      ${escapeHtml(organizerLine())}<br><br>
+      Das Ticket ist übertragbar. Bei Nichterscheinen gibt es keine Erstattung.<br>
+      ${NO_WITHDRAWAL}<br>
+      ${escapeHtml(organizerLine())}<br>${escapeHtml(contactLine())}<br><br>
       ${mailFoot()}
     </td></tr>
   </table></td></tr></table></body></html>`;
@@ -89,8 +92,8 @@ function ticketMailText(order) {
     `${config.baseUrl}/bestellung/${order.id}`, `Startseite: ${config.baseUrl}`, '',
     ...(order.tickets.some((t) => t.type === 'reduced') ? ['Ermäßigt: Bitte Studierendenausweis beim Einlass vorzeigen.'] : []),
     'Einlass ab 18 Jahren. Fotografieren ist erlaubt, Filmen nicht.',
-    'Tickets sind übertragbar, eine Rückerstattung ist nicht möglich.', '',
-    organizerLine(),
+    'Das Ticket ist übertragbar. Bei Nichterscheinen gibt es keine Erstattung.', NO_WITHDRAWAL, '',
+    organizerLine(), contactLine(), '', legalText(),
   ].join('\n');
 }
 
@@ -207,7 +210,7 @@ function sendDiscountCode({ email, code, percent }) {
   const text = [
     'Schön, dass du dabei bist!', '',
     `Dein persönlicher Code für ${percent} % Rabatt: ${code}`, rules,
-    'Einfach im Ticket-Checkout ins Feld „Rabattcode“ eintragen:', url, '', organizerLine(),
+    'Einfach im Ticket-Checkout ins Feld „Rabattcode“ eintragen:', url, '', organizerLine(), legalText(),
   ].join('\n');
   return deliver({ to: email, tag: 'rabattcode', subject: `Dein ${percent} %-Code für Jokes & Tonic`, text, html });
 }
@@ -227,7 +230,7 @@ function sendConfirmLink(email, confirmUrl) {
   </table></td></tr></table></body></html>`;
   const text = [
     'Bitte bestätige, dass du den Newsletter von Jokes & Tonic bekommen möchtest:', confirmUrl, '',
-    'Du hast dich nicht angemeldet? Dann ignorier diese Mail einfach.', '', organizerLine(),
+    'Du hast dich nicht angemeldet? Dann ignorier diese Mail einfach.', '', organizerLine(), legalText(),
   ].join('\n');
   return deliver({ to: email, tag: 'newsletter-optin', subject: 'Bitte bestätige deine Newsletter-Anmeldung', text, html });
 }

@@ -2,7 +2,7 @@ const path = require('path');
 const PDFDocument = require('pdfkit');
 const config = require('./config');
 const { qrPng } = require('./qr');
-const { euro, dateLong, ticketLabels, orderNo } = require('./format');
+const { euro, dateLong, ticketLabels, orderNo, legalLinks, NO_WITHDRAWAL } = require('./format');
 
 const root = path.join(__dirname, '..');
 const font = (family, weight) => path.join(root, 'node_modules/@fontsource', family, `files/${family}-latin-${weight}-normal.woff`);
@@ -56,8 +56,15 @@ async function ticketsPdf(order) {
       ...(t.type === 'reduced' ? ['Ermäßigt: Bitte Studierendenausweis beim Einlass vorzeigen.'] : []),
       'Einlass ab 18 Jahren. Fotografieren ist erlaubt, Filmen nicht.',
       'Jeder QR-Code gilt einmal. Das Ticket ist übertragbar.',
-    ].join('\n'), 686, 'text', 11, INK, { lineGap: 3 });
-    line(`Veranstalterin: ${o.name} (${o.stageName})\n${o.street}, ${o.city} · Steuernummer ${o.taxNumber}`, 770, 'text', 9.5, GREY, { lineGap: 2 });
+      NO_WITHDRAWAL,
+    ].join('\n'), 682, 'text', 11, INK, { lineGap: 3 });
+    line(`Veranstalterin: ${o.name} (${o.stageName})\n${o.street}, ${o.city} · Steuernummer ${o.taxNumber}`, 764, 'text', 9.5, GREY, { lineGap: 2 });
+    // Ausgeschrieben, damit die Adressen auch auf dem Ausdruck stehen
+    const links = legalLinks().map((l) => ({ ...l, text: l.url.replace(/^https?:\/\//, '') }));
+    doc.font('text').fontSize(9.5).fillColor(GREY);
+    const gap = 18;
+    let x = (W - links.reduce((s, l) => s + doc.widthOfString(l.text), gap * (links.length - 1))) / 2;
+    for (const l of links) { doc.text(l.text, x, 796, { lineBreak: false, link: l.url, underline: true }); x += doc.widthOfString(l.text) + gap; }
   });
   doc.end();
   return done;

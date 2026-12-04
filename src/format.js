@@ -60,9 +60,14 @@ function organizerLine() {
   return `Veranstalterin: ${o.name} (${o.stageName}), ${o.street}, ${o.city} · Steuernummer ${o.taxNumber}`;
 }
 
+/** Rechtstexte für Mails und PDF. */
+const legalLinks = () => [['Impressum', 'impressum'], ['Datenschutz', 'datenschutz'], ['AGB', 'agb']].map(([label, path]) => ({ label, url: `${config.baseUrl}/${path}` }));
+
+const NO_WITHDRAWAL = 'Kein Widerrufsrecht: Die Bestellung kann nicht widerrufen werden (§ 312g Abs. 2 Nr. 9 BGB).';
+
 const escapeHtml = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 /** Kurze Bestellnummer für Belege. Der volle Wert ist der geheime Link zur Bestellung. */
 const orderNo = (id) => id.slice(0, 8);
 
-module.exports = { orderNo, euro, dateLong, typeLabel, escapeHtml, taxNote, organizerLine, vatCents, orderLines, ticketLabels, seatsOf };
+module.exports = { legalLinks, NO_WITHDRAWAL, orderNo, euro, dateLong, typeLabel, escapeHtml, taxNote, organizerLine, vatCents, orderLines, ticketLabels, seatsOf };
