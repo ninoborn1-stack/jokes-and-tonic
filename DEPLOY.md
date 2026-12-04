@@ -87,10 +87,21 @@ Die Umstellung läuft nur über Variablen bei Render, am Code ändert sich nicht
 3. Der Testmodus-Hinweis verschwindet. Der Verkauf startet bei null, denn Testkäufe liegen in einer eigenen Datenbank (`tickets-test.db`). Test-Tickets, Newsletter-Anmeldungen und Rabattcodes aus der Testphase gelten nicht mehr.
 4. Ein Ermäßigt-Ticket mit echter Karte kaufen, Mail und Scan prüfen, dann im Admin erstatten. Stripe behält die Gebühr des Kaufs in der Regel ein.
 
+## 7. Testdaten löschen
+
+Nach der Umstellung auf Live in der Render-Shell:
+
+```bash
+npm run delete-testdata
+```
+
+Der Befehl zeigt die Dateien an und löscht sie erst, wenn du „ja“ eingibst: zuerst die Test-Datenbank mit ihren Backups, dann gespeicherte Mails aus der Zeit vor Brevo. Die Live-Datenbank `tickets.db` und ihre Backups bleiben unberührt. Solange ein Stripe-Testschlüssel aktiv ist, bricht er ab. Snapshots der Disk löscht Render selbst nach sieben Tagen.
+
 ## Betrieb
 
 - **Deploy:** Jeder Push auf `main` geht automatisch live.
-- **Backup:** Der Server sichert die Datenbank täglich nach `DATA_DIR/backups` (30 Stück). Render macht zusätzlich täglich einen Snapshot der Disk. Von Hand: `npm run backup` in der Render-Shell.
+- **Backup:** Der Server sichert die Datenbank täglich nach `DATA_DIR/backups` und löscht Backups nach 30 Tagen. Render macht zusätzlich täglich einen Snapshot der Disk. Von Hand: `npm run backup` in der Render-Shell.
+- **Löschfristen:** stehen in [`src/cleanup.js`](src/cleanup.js) und in der Datenschutzerklärung. Der Server bereinigt einmal am Tag nach dem Backup, das Ergebnis steht unten im Admin. Wer sich per Nachricht vom Newsletter abmeldet, muss in Brevo aus der Liste entfernt werden, dann läuft die Frist.
 - **Nur eine Instanz:** Mehrere Instanzen auf derselben SQLite-Datei sind nicht vorgesehen.
 - **Schutz:** In Produktion startet der Server nicht, wenn `PAYMENT_PROVIDERS` leer ist oder etwas anderes als `stripe` enthält, oder wenn `ADMIN_PASSWORD`, `SCAN_PIN` oder `SESSION_SECRET` fehlt.
 - **Weitere Zahlungsarten** (z. B. Klarna): `stripe.paymentMethods` in `src/config.js`, vorher im Stripe-Dashboard aktivieren.

@@ -73,7 +73,7 @@ test('Ticket-Mail über Brevo: Absender, QR-Codes, Codes im Text, Links, PDF und
   }
   assert.ok(!m.htmlContent.includes('data:image') && !m.htmlContent.includes('cid:'));
   assert.ok(m.htmlContent.includes(`/bestellung/${o.id}`) && m.htmlContent.includes(`<a href="${config.baseUrl}"`));
-  assert.deepEqual(m.attachment.map((a) => a.name), ['tickets.pdf', 'ticket-1.png', 'ticket-2.png', 'jokes-and-tonic.ics']);
+  assert.deepEqual(m.attachment.map((a) => a.name), ['tickets.pdf', 'ticket-1.png', 'ticket-2.png', 'agb.pdf', 'jokes-and-tonic.ics']);
   const ics = Buffer.from(m.attachment.at(-1).content, 'base64').toString();
   assert.match(ics, /DTSTART:20270107T183000Z\r\n/);
   await post(`/pay/mock/${o.id}/confirm`, {}); // zweite Bestätigung: keine zweite Mail

@@ -7,6 +7,7 @@ const payments = require('./src/payments');
 const stripe = require('./src/stripe');
 const { productionProblems } = require('./src/startup');
 const mailer = require('./src/mailer');
+const cleanup = require('./src/cleanup');
 const { ticketsPdf } = require('./src/pdf');
 const { euro, dateLong, typeLabel, escapeHtml, taxNote, organizerLine, orderLines, ticketLabels, orderNo } = require('./src/format');
 
@@ -327,7 +328,7 @@ app.get('/api/admin/overview', requireRole('admin'), (req, res) => {
         remaining: s.remaining, revenue: s.revenueCents, checkedIn: s.checkedIn, byType: s.byType,
         closedAt: e.closed_at, summary: store.eventSummary(e.id), log: store.eventLog(e.id) };
     }),
-    payments: config.paymentProviders, paymentsReady: payments.enabled().length > 0, stripeTest: config.stripe.testMode, mail: !!config.brevo.apiKey,
+    payments: config.paymentProviders, paymentsReady: payments.enabled().length > 0, stripeTest: config.stripe.testMode, mail: !!config.brevo.apiKey, cleanup: cleanup.last(),
   });
 });
 const adminOrder = (o) => ({
@@ -423,9 +424,15 @@ if (require.main === module) {
     process.exit(1);
   }
   if (config.isProduction) {
-    const backup = () => { try { const f = require('./src/backup').runIfDue(); if (f) console.log(`[backup] ${f}`); } catch (e) { console.error('[backup] fehlgeschlagen:', e.message); } };
-    backup();
-    setInterval(backup, 3600 * 1000).unref();
+    // Einmal am Tag: erst sichern, dann bereinigen. Ohne aktuelles Backup wird nichts gelöscht.
+    const daily = async () => {
+      try { const f = require('./src/backup').runIfDue(); if (f) console.log(`[backup] ${f}`); }
+      catch (e) { console.error('[backup] fehlgeschlagen:', e.message); return; }
+      try { const d = await cleanup.runIfDue(); if (d) console.log('[bereinigung]', JSON.stringify(d)); }
+      catch (e) { console.error('[bereinigung] fehlgeschlagen:', e.message); }
+    };
+    daily();
+    setInterval(daily, 3600 * 1000).unref();
     if (!config.baseUrl.startsWith('https://')) console.warn('Warnung: BASE_URL sollte mit https:// beginnen, sonst funktioniert der Scanner auf dem Handy nicht.');
   }
   app.listen(config.port, () => {

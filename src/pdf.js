@@ -1,3 +1,4 @@
+const fs = require('fs');
 const path = require('path');
 const PDFDocument = require('pdfkit');
 const config = require('./config');
@@ -70,4 +71,31 @@ async function ticketsPdf(order) {
   return done;
 }
 
-module.exports = { ticketsPdf };
+/** Die AGB als PDF, erzeugt aus public/agb.html. So gibt es nur einen Text zu pflegen. */
+let agb;
+function agbPdf() {
+  agb ??= new Promise((resolve, reject) => {
+    const main = fs.readFileSync(path.join(root, 'public/agb.html'), 'utf8').match(/<main[\s\S]*<\/main>/)[0];
+    const doc = new PDFDocument({ size: 'A4', margin: 56, info: { Title: `AGB ${config.event.name}`, Author: config.organizer.name } });
+    const chunks = [];
+    doc.on('data', (c) => chunks.push(c)).on('end', () => resolve(Buffer.concat(chunks))).on('error', reject);
+    doc.registerFont('head', font('anton', 400)).registerFont('text', font('inter', 400)).registerFont('bold', font('inter', 600));
+    const plain = (s) => s.replace(/<br>/g, '\n').replace(/<[^>]+>/g, '').replace(/&amp;/g, '&');
+    for (const [, tag, html] of main.matchAll(/<(h1|h2|p|li)\b[^>]*>([\s\S]*?)<\/\1>/g)) {
+      if (tag === 'h1' || tag === 'h2') {
+        if (doc.y > doc.page.height - 130) doc.addPage(); // keine Überschrift allein am Seitenende
+        doc.moveDown(tag === 'h1' ? 0 : 0.5).font('head').fontSize(tag === 'h1' ? 24 : 14).fillColor(INK).text(plain(html)).moveDown(0.3);
+        continue;
+      }
+      const runs = html.split(/(<b>[\s\S]*?<\/b>)/).filter(Boolean);
+      if (tag === 'li') runs.unshift('–  ');
+      doc.fontSize(10).fillColor(INK);
+      runs.forEach((r, i) => doc.font(r.startsWith('<b>') ? 'bold' : 'text').text(plain(r), { continued: i < runs.length - 1, lineGap: 2 }));
+      doc.moveDown(0.5);
+    }
+    doc.end();
+  });
+  return agb;
+}
+
+module.exports = { ticketsPdf, agbPdf };

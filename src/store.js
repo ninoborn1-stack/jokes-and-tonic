@@ -353,7 +353,8 @@ function checkIn(code, eventId) {
     const t = db.prepare(`SELECT t.*, o.name, o.status AS order_status FROM tickets t JOIN orders o ON o.id = t.order_id WHERE t.id = ?`).get(m[1]);
     if (!t) return { result: 'invalid', message: 'Ticket unbekannt' };
     const ticket = { id: t.id, type: t.type, typeLabel: typeLabel(t.type), name: t.name, eventId: t.event_id };
-    if (getEvent(eventId || t.event_id)?.closed_at) return { result: 'closed', message: 'Für diesen Termin ist der Einlass beendet.' };
+    const ev = getEvent(eventId || t.event_id);
+    if (ev?.closed_at || ev?.checked_in_total != null) return { result: 'closed', message: 'Für diesen Termin ist der Einlass beendet.' };
     if (t.order_status === 'refunded') return { result: 'refunded', message: 'Das Geld wurde erstattet, kein Einlass.', ticket };
     if (t.status !== 'valid') return { result: 'invalid', message: 'Ticket nicht bezahlt oder storniert', ticket };
     if (eventId && t.event_id !== eventId) return { result: 'wrong_event', message: `Ticket gilt für ${t.event_id}`, ticket };
@@ -376,7 +377,7 @@ function eventStats(eventId) {
       FROM tickets WHERE event_id = ? AND status = 'valid'`).get(eventId);
   const byType = db.prepare(`SELECT type, COUNT(*) AS n FROM tickets WHERE event_id = ? AND status = 'valid' GROUP BY type`).all(eventId);
   return {
-    event: ev, sold: row.sold, revenueCents: row.revenue, checkedIn: row.checkedIn || 0,
+    event: ev, sold: row.sold, revenueCents: row.revenue, checkedIn: (row.checkedIn || 0) + (ev.checked_in_total || 0),
     doorSales: ev.door_sales, byType, ...availability(ev),
   };
 }
@@ -414,9 +415,10 @@ function eventSummary(eventId) {
   const r = db.prepare(`SELECT COUNT(*) AS total, COALESCE(SUM(type = 'guest'), 0) AS guests,
       COALESCE(SUM(checked_in_at IS NOT NULL), 0) AS checkedIn, COALESCE(SUM(price_cents), 0) AS revenue
       FROM tickets WHERE event_id = ? AND status = 'valid'`).get(eventId);
+  const checkedIn = r.checkedIn + (ev.checked_in_total || 0);
   const doorRevenue = ev.door_sales * config.boxOffice.price;
   return {
-    online: r.total - r.guests, guests: r.guests, door: ev.door_sales, checkedIn: r.checkedIn, noShows: r.total - r.checkedIn,
+    online: r.total - r.guests, guests: r.guests, door: ev.door_sales, checkedIn, noShows: Math.max(0, r.total - checkedIn),
     onlineRevenue: r.revenue, doorRevenue, totalRevenue: r.revenue + doorRevenue,
   };
 }
@@ -442,7 +444,8 @@ function createGuestTickets({ eventId, name, email, qty }) {
 }
 
 const ORDERS_SQL = `SELECT o.*, (SELECT COUNT(*) FROM tickets t WHERE t.order_id = o.id) AS qty,
-      (SELECT COUNT(*) FROM tickets t WHERE t.order_id = o.id AND t.checked_in_at IS NOT NULL) AS checked_in
+      (SELECT CASE WHEN e.checked_in_total IS NULL THEN (SELECT COUNT(*) FROM tickets t WHERE t.order_id = o.id AND t.checked_in_at IS NOT NULL) END
+        FROM events e WHERE e.id = o.event_id) AS checked_in
       FROM orders o WHERE o.status IN ('paid','pending','refunded')`;
 const listOrders = (eventId) => db.prepare(`${ORDERS_SQL} AND o.event_id = ? ORDER BY o.created_at DESC`).all(eventId);
 

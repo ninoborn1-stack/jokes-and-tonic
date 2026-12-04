@@ -3,7 +3,7 @@ const path = require('path');
 const nodemailer = require('nodemailer');
 const config = require('./config');
 const { qrPayload, qrPng } = require('./qr');
-const { ticketsPdf } = require('./pdf');
+const { ticketsPdf, agbPdf } = require('./pdf');
 const { euro, dateLong, escapeHtml, taxNote, organizerLine, legalLinks, NO_WITHDRAWAL, orderLines, ticketLabels, orderNo } = require('./format');
 
 // Versand über Brevo (Transaktions-Mails). Ohne BREVO_API_KEY werden Mails als .eml in data/outbox gespeichert.
@@ -60,7 +60,7 @@ function ticketMailHtml(order, { inline = true } = {}) {
         Einlass ${ev.doors} Uhr · Beginn ${ev.start} Uhr<br>
         ${escapeHtml(config.event.venue)}, ${escapeHtml(config.event.address)}
       </div>
-      Zeig die QR-Codes am Einlass auf dem Handy oder ausgedruckt. Jeder Code gilt einmal. Als PDF hängen deine Tickets auch an dieser Mail.
+      Zeig die QR-Codes am Einlass auf dem Handy oder ausgedruckt. Jeder Code gilt einmal. Als PDF hängen deine Tickets und die AGB an dieser Mail.
     </td></tr>
     <tr><td style="padding:0 24px"><table role="presentation" width="100%">${rows}</table></td></tr>
     <tr><td style="padding:16px 24px 24px;font-size:13px;color:#c4b5fd;line-height:1.6;text-align:center">
@@ -88,7 +88,7 @@ function ticketMailText(order) {
     `${order.tickets.length} Ticket(s) bzw. QR-Code(s), Summe ${euro(order.total_cents)}${order.discount_cents ? ` (Newsletter-Rabatt −${euro(order.discount_cents)})` : ''}.`,
     taxNote(order.total_cents),
     '', ...order.tickets.map((t, i) => `Ticket ${i + 1} (${ticketLabels(order.tickets)[i]}): ${t.id}`), '',
-    'Deine Tickets mit QR-Codes hängen als PDF an dieser Mail. Online ansehen:',
+    'Deine Tickets mit QR-Codes und die AGB hängen als PDF an dieser Mail. Tickets online ansehen:',
     `${config.baseUrl}/bestellung/${order.id}`, `Startseite: ${config.baseUrl}`, '',
     ...(order.tickets.some((t) => t.type === 'reduced') ? ['Ermäßigt: Bitte Studierendenausweis beim Einlass vorzeigen.'] : []),
     'Einlass ab 18 Jahren. Fotografieren ist erlaubt, Filmen nicht.',
@@ -161,6 +161,7 @@ async function sendTickets(order, { subjectPrefix = '' } = {}) {
     filename: `ticket-${i + 1}.png`, content: await qrPng(t.id), ...(inline ? { cid: `qr-${t.id}` } : {}),
   })));
   attachments.unshift({ filename: 'tickets.pdf', content: await ticketsPdf(order) });
+  attachments.push({ filename: 'agb.pdf', content: await agbPdf() });
   attachments.push({ filename: 'jokes-and-tonic.ics', content: eventIcs(order.event) });
   return deliver({
     to: order.email, toName: order.name, tag: 'tickets',
@@ -264,6 +265,19 @@ async function addToNewsletter(email) {
   await brevo('/contacts', { email, listIds: [config.brevo.newsletterListId], updateEnabled: true, emailBlacklisted: false });
 }
 
+/** Aktive Adressen der Newsletter-Liste (ohne gesperrte), oder null ohne Brevo. */
+async function newsletterEmails() {
+  const b = config.brevo;
+  if (!b.apiKey || !b.newsletterListId) return null;
+  const emails = new Set();
+  for (let offset = 0; ; offset += 500) {
+    const { contacts } = (await brevo(`/contacts/lists/${b.newsletterListId}/contacts?limit=500&offset=${offset}`)).data;
+    if (!Array.isArray(contacts)) throw new Error('Unerwartete Antwort von Brevo.');
+    for (const c of contacts) if (!c.emailBlacklisted) emails.add(String(c.email).toLowerCase());
+    if (contacts.length < 500) return emails;
+  }
+}
+
 /** Prüft Newsletter-Liste und Double-Opt-in-Vorlage in Brevo. */
 async function brevoDiagnosis() {
   const b = config.brevo;
@@ -288,4 +302,4 @@ async function brevoDiagnosis() {
   return checks;
 }
 
-module.exports = { SAMPLE_TICKET, sendTestMail, eventIcs, discountRulesText, sendTickets, sendDiscountCode, startDoubleOptIn, addToNewsletter, brevoDiagnosis, brevoErrors, deliver, qrPng, qrPayload, ticketMailHtml };
+module.exports = { SAMPLE_TICKET, sendTestMail, eventIcs, discountRulesText, sendTickets, sendDiscountCode, startDoubleOptIn, addToNewsletter, newsletterEmails, brevoDiagnosis, brevoErrors, deliver, qrPng, qrPayload, ticketMailHtml };

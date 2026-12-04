@@ -13,6 +13,7 @@
     "dev": "node --disable-warning=ExperimentalWarning --watch server.js",
     "test": "node --disable-warning=ExperimentalWarning --test test/*.test.js",
     "backup": "node --disable-warning=ExperimentalWarning scripts/backup.js",
+    "delete-testdata": "node scripts/delete-testdata.js",
     "newsletter-test": "node --disable-warning=ExperimentalWarning scripts/newsletter-test.js"
   },
   "dependencies": {

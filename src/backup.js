@@ -6,20 +6,29 @@ const config = require('./config');
 const { db } = require('./db');
 
 const dir = process.env.BACKUP_DIR || path.join(config.dataDir, 'backups');
-const keep = Number(process.env.BACKUP_KEEP || 30);
+const keepDays = Number(process.env.BACKUP_KEEP || 30);
 const base = path.basename(config.dbFile, '.db');
 
 const existing = () => (fs.existsSync(dir) ? fs.readdirSync(dir) : [])
   .filter((f) => f.startsWith(`${base}-2`) && f.endsWith('.db')).sort().reverse();
 
-/** Schreibt eine in sich stimmige Kopie, auch im laufenden Betrieb, und behält die letzten 30. */
+/** Schreibt eine in sich stimmige Kopie, auch im laufenden Betrieb. */
 function run() {
   fs.mkdirSync(dir, { recursive: true });
   const stamp = new Date().toISOString().slice(0, 19).replace('T', '-').replace(/:/g, '');
   const file = path.join(dir, `${base}-${stamp}.db`);
   db.exec(`VACUUM INTO '${file.replace(/'/g, "''")}'`);
-  for (const f of existing().slice(keep)) fs.rmSync(path.join(dir, f));
   return file;
+}
+
+/** Löscht Backups nach 30 Tagen, auch die der Test-Datenbank. Das neueste Backup bleibt immer. */
+function prune(now = Date.now()) {
+  const [newest] = existing();
+  const old = (fs.existsSync(dir) ? fs.readdirSync(dir) : [])
+    .filter((f) => (f.startsWith(`${base}-2`) || /^tickets(-test)?-2/.test(f)) && f.endsWith('.db') && f !== newest)
+    .map((f) => path.join(dir, f)).filter((f) => now - fs.statSync(f).mtimeMs > keepDays * 864e5);
+  for (const f of old) fs.rmSync(f);
+  return old.length;
 }
 
 function runIfDue() {
@@ -28,4 +37,4 @@ function runIfDue() {
   return run();
 }
 
-module.exports = { run, runIfDue };
+module.exports = { prune, run, runIfDue };

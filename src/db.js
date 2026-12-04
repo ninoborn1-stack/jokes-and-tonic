@@ -8,6 +8,7 @@ const db = new DatabaseSync(config.dbFile);
 db.exec(`
   PRAGMA journal_mode = WAL;
   PRAGMA foreign_keys = ON;
+  PRAGMA secure_delete = ON; -- Gelöschtes wird überschrieben
 
   CREATE TABLE IF NOT EXISTS events (
     id          TEXT PRIMARY KEY,
@@ -75,6 +76,9 @@ db.exec(`
     role     TEXT NOT NULL,                 -- scan | admin
     at       TEXT NOT NULL
   );
+
+  -- Letzte Bereinigung (src/cleanup.js), immer höchstens eine Zeile
+  CREATE TABLE IF NOT EXISTS cleanup_log (at TEXT NOT NULL, deleted TEXT NOT NULL);
 `);
 
 // Spalten, die nach dem ersten Start dazugekommen sind
@@ -85,7 +89,10 @@ if (!orderCols.includes('stripe_session')) db.exec('ALTER TABLE orders ADD COLUM
 if (!orderCols.includes('mail_attempts')) db.exec('ALTER TABLE orders ADD COLUMN mail_attempts INTEGER NOT NULL DEFAULT 0');
 if (!orderCols.includes('mail_next_at')) db.exec('ALTER TABLE orders ADD COLUMN mail_next_at TEXT');
 const eventCols = db.prepare('PRAGMA table_info(events)').all().map((c) => c.name);
+if (!eventCols.includes('checked_in_total')) db.exec('ALTER TABLE events ADD COLUMN checked_in_total INTEGER'); // gesetzt, sobald die einzelnen Scans gelöscht sind
 if (!eventCols.includes('closed_at')) db.exec('ALTER TABLE events ADD COLUMN closed_at TEXT');
+
+if (!db.prepare('PRAGMA table_info(newsletter_signups)').all().some((c) => c.name === 'withdrawn_at')) db.exec('ALTER TABLE newsletter_signups ADD COLUMN withdrawn_at TEXT');
 
 /** Wandelt Datum + Uhrzeit in Berliner Zeit in einen UTC-ISO-String um. */
 function berlinToUtcIso(date, time) {

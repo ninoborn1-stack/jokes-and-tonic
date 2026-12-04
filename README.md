@@ -13,7 +13,7 @@ Ticketverkauf für **Jokes & Tonic – Paderborn unfiltered** (KamPBar, einmal i
 | Bestellung | `/bestellung/<id>` | Tickets mit QR-Codes und PDF (Link steht auch in der Mail) |
 | Einlass | `/scan` | Handy-Kamera scannt QR, zeigt **Gültig / Schon benutzt / Storniert / Falscher Tag / Ungültig**, Abendkasse-Zähler (+/–), „Einlass schließen“ mit Abschlussübersicht |
 | Admin | `/admin` | Übersicht und Abschluss pro Termin, Bestellungen mit Suche, PDF, Testmail, Mail erneut senden, Erstatten, Gästeliste/Freitickets, CSV-Export |
-| Rechtliches | `/impressum`, `/agb`, `/datenschutz` | Entwürfe, offene Punkte gelb markiert |
+| Rechtliches | `/impressum`, `/agb`, `/datenschutz` | Impressum, AGB und Datenschutzerklärung |
 
 Weitere Details:
 
@@ -25,7 +25,7 @@ Weitere Details:
 - **Umsatzsteuer:** Belege und Ticket-Mail zeigen „inkl. 7 % USt.“ mit Betrag (`vatRate` in `src/config.js`).
 - **Newsletter-Rabatt:** Nach dem Double-Opt-in bekommt jede E-Mail-Adresse einen persönlichen Code (20 %, einmal einlösbar, für max. 2 Normal- oder Ermäßigt-Tickets pro Bestellung, nicht mit Early Bird oder Rudelticket). Der Checkout zeigt, auf welche Tickets der Rabatt angerechnet wurde. Regeln in `newsletterDiscount` in `src/config.js`, Codefeld im Checkout.
 - **Tickets** sind nicht personalisiert, jeder QR-Code gilt genau einmal. Ein Fehlscan lässt sich im Scanner rückgängig machen.
-- **Mail:** Über Brevo (Transaktions-Mails), Absender „Jokes & Tonic“, Antworten an Helenes Gmail. Mit QR-Codes, PDF-Tickets und Kalendereintrag. Ohne `BREVO_API_KEY` landen alle Mails (Tickets, Bestätigung, Rabattcode) als `.eml` in `data/outbox/`.
+- **Mail:** Über Brevo (Transaktions-Mails), Absender „Jokes & Tonic“, Antworten an Helenes Gmail. Mit QR-Codes, PDF-Tickets, AGB als PDF und Kalendereintrag. Ohne `BREVO_API_KEY` landen alle Mails (Tickets, Bestätigung, Rabattcode) als `.eml` in `data/outbox/`.
 
 ## Lokal starten
 
@@ -53,30 +53,13 @@ npm test
 - **SPOTIFIND-/Instagram-Link, Newsletter-Modus:** in [`public/site-config.js`](public/site-config.js).
 - **Geheimnisse (Passwörter, Mail, Zahlungs-Keys):** in `.env`, Vorlage ist [`.env.example`](.env.example).
 
-## Vorschau auf GitHub Pages
-
-Bei jedem Push auf `main` baut [`.github/workflows/pages.yml`](.github/workflows/pages.yml) eine statische Vorschau der Startseite (`node scripts/build-pages.js` → `dist/`) und veröffentlicht sie auf GitHub Pages.
-
-GitHub Pages kann keinen Server ausführen. Deshalb gilt für die Vorschau:
-
-- Termine und Restplätze sind **Beispieldaten** aus `demo-events.json`.
-- Bestellen ist **deaktiviert**, es erscheint nur ein Hinweis.
-- Scanner, Admin und Ticket-Mails gibt es nur mit dem echten Server.
-
 ## Online stellen
 
 Siehe [`DEPLOY.md`](DEPLOY.md): Render, Stripe, DNS, Brevo, Testkauf und Umstellung auf Live.
 
 ## Noch offen
 
-**Von Helene**
-
-1. Brevo-Konto anlegen (API-Key, Newsletter-Liste, Double-Opt-in-Vorlage), Absenderadresse bestätigen.
-
-**Technik**
-
-- AV-Vertrag mit Render abschließen.
-- Brevo: AV-Vertrag abschließen, Öffnungs- und Klick-Tracking ausschalten, Zustellung testen.
+- AV-Verträge mit Render und Brevo: prüfen, ob die Konten auf Helene laufen.
 - Rechtstexte prüfen lassen.
 
 ## Aufbau
@@ -86,6 +69,7 @@ server.js           Express-Server, alle Routen
 src/config.js       Event, Termine, Preise, Veranstalterin
 src/db.js           SQLite-Datenbank (node:sqlite, keine Zusatzsoftware)
 src/store.js        Bestellungen, Kontingent, Einlass
+src/cleanup.js      Tägliche Bereinigung (Löschfristen)
 src/mailer.js       Mails über Brevo: Tickets, Double-Opt-in, Rabattcode
 src/payments.js     Zahlungsanbieter (stripe, lokal mock)
 src/stripe.js       Stripe Checkout, Webhook, Erstattung

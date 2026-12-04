@@ -8,7 +8,7 @@
   const dateLabel = (iso) => { const p = parts(iso); return `${p.wd}, ${String(p.d).padStart(2, '0')}.${String(p.m).padStart(2, '0')}.${p.y}`; };
 
   let data = null;
-  let demo = false; // Vorschau ohne Server (z. B. GitHub Pages): Beispieldaten, kein echter Kauf
+  let demo = false; // Vorschau ohne Server: Beispieldaten, kein echter Kauf
   let selected = null;
   const qty = {};
   let discount = null; // { code, percent, discountCents, total } nach erfolgreichem „Einlösen“
@@ -336,7 +336,7 @@
 
   // ---------- Newsletter ----------
   // Anmeldung läuft über den eigenen Server (/api/newsletter), der Brevo samt Double-Opt-in anspricht.
-  // In der Vorschau ohne Server (GitHub Pages) oder mit provider 'demo' wird nichts verschickt.
+  // In der Vorschau ohne Server oder mit provider 'demo' wird nichts verschickt.
   const nl = cfg.newsletter || { provider: 'server' };
   const nlDemo = () => demo || nl.provider === 'demo';
   async function nlSubscribe(f) {

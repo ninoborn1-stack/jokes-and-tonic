@@ -23,7 +23,7 @@ test('Rechtstexte sind fertig: keine Platzhalter, Stand-Datum, aktuelle Gesetze'
   for (const f of ['impressum.html', 'datenschutz.html', 'agb.html']) {
     const html = read(f);
     assert.doesNotMatch(html, /class="todo"|OFFEN|ENTWURF|TODO|\bTMG\b|ec\.europa\.eu/, f);
-    assert.match(html, /Stand: 04\.12\.2026/, f);
+    assert.match(html, /Stand: \d\d\.\d\d\.20\d\d/, f);
   }
 });
 

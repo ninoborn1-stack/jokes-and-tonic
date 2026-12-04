@@ -99,6 +99,7 @@
         <div class="orders-head"><h3 style="margin:0">Brevo-Diagnose</h3><button class="btn small" id="brevo-check">Brevo prüfen</button></div>
         <div id="brevo-out" role="status" style="overflow-wrap:anywhere"><p class="muted">Prüft Newsletter-Liste und Vorlage und zeigt die letzten Fehler von Brevo.</p></div>
       </section>
+      <p class="muted" id="cleanup" style="margin:0;font-size:.9rem"></p>
     </div>
   </main>
   <footer class="mini"><a href="/">Startseite</a><a href="/impressum">Impressum</a><a href="/datenschutz">Datenschutz</a><a href="/agb">AGB</a></footer>
@@ -143,6 +144,10 @@
           <td>${e.byType.map((t) => `${labels[t.type] || t.type} ${t.n}`).join(' · ') || '–'}</td></tr>`).join('');
         document.querySelectorAll('#events tr').forEach((tr) => tr.onclick = () => { current = tr.dataset.id; $('#q').value = ''; load(); });
         events = d.events;
+        const c = d.cleanup && Object.entries({ orders: 'nicht bezahlte Bestellungen', signups: 'unbestätigte Newsletter-Anmeldungen', consents: 'Einwilligungsnachweise', scans: 'Ticket-Scans', backups: 'Backups' })
+          .map(([k, label]) => [d.cleanup.deleted[k] || 0, label]);
+        const n = c ? c.reduce((s, [x]) => s + x, 0) : 0;
+        $('#cleanup').textContent = c ? `Letzte Bereinigung: ${when(d.cleanup.at)} Uhr, ${n === 1 ? '1 gelöschter Eintrag' : `${n} gelöschte Einträge`}${n ? ` (${c.filter(([x]) => x).map(([x, l]) => `${x} ${l}`).join(', ')})` : ''}` : 'Noch keine Bereinigung.';
         const ev = events.find((e) => e.id === current);
         renderClosing(ev);
         $('#guest').hidden = !ev;
@@ -186,7 +191,7 @@
           <td data-l="Name"><span>${esc(o.name)}${search ? `<br><span class="muted">${esc(events.find((e) => e.id === o.eventId)?.label || o.eventId)}</span>` : ''}${o.note ? `<br><span class="error" style="font-size:.8rem">${esc(o.note)}</span>` : ''}</span></td>
           <td data-l="E-Mail">${esc(o.email) || '–'}</td><td class="num" data-l="Tickets">${o.qty}</td><td class="num" data-l="Betrag">${euro(o.total)}</td>
           <td data-l="Status"><span>${badge(o)}</span></td><td data-l="Zeitpunkt">${when(o.createdAt)}</td>
-          <td data-l="Eingecheckt">${o.checkedIn === 0 ? 'nein' : o.checkedIn === o.qty ? 'ja' : `${o.checkedIn} von ${o.qty}`}</td>
+          <td data-l="Eingecheckt">${o.checkedIn === null ? '–' : o.checkedIn === 0 ? 'nein' : o.checkedIn === o.qty ? 'ja' : `${o.checkedIn} von ${o.qty}`}</td>
           <td class="acts-cell"><div class="acts">${o.status === 'paid' ? `<a class="btn small" href="/tickets/${o.id}/pdf" target="_blank">PDF öffnen</a>` : ''}${o.status === 'paid' && o.email ? `<button class="btn small" data-resend="${o.id}">Mail erneut senden</button>` : ''}${o.status === 'paid' && o.provider === 'stripe' ? `<button class="btn small" data-refund="${o.id}">Erstatten</button>` : ''}</div></td></tr>`).join('')
           : `<tr><td colspan="9" class="muted">${search ? 'Nichts gefunden.' : 'Noch keine Bestellungen.'}</td></tr>`;
         document.querySelectorAll('[data-refund]').forEach((b) => b.onclick = async () => {
