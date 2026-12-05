@@ -8,6 +8,7 @@ const stripe = require('./src/stripe');
 const { productionProblems } = require('./src/startup');
 const mailer = require('./src/mailer');
 const cleanup = require('./src/cleanup');
+const events = require('./src/events');
 const { ticketsPdf } = require('./src/pdf');
 const { euro, dateLong, typeLabel, escapeHtml, taxNote, organizerLine, orderLines, ticketLabels, orderNo } = require('./src/format');
 
@@ -67,7 +68,7 @@ function loginLimiter(req, res, next) {
   const key = req.ip;
   const a = attempts.get(key) || { n: 0, until: 0 };
   if (a.until > Date.now()) return res.status(429).json({ error: 'Zu viele Versuche. Bitte kurz warten.' });
-  req.loginFail = () => { a.n++; if (a.n >= 5) { a.until = Date.now() + 5 * 60000; a.n = 0; } attempts.set(key, a); };
+  req.loginFail = () => { a.n++; a.at = Date.now(); if (a.n >= 5) { a.until = Date.now() + 5 * 60000; a.n = 0; } attempts.set(key, a); };
   next();
 }
 
@@ -98,7 +99,7 @@ app.get('/api/events', (req, res) => {
     discount: publicDiscount(),
     payments: payments.enabled(),
     testMode: config.isProduction && config.stripe.testMode,
-    events: store.upcomingEvents(6),
+    events: store.upcomingEvents(),
   });
 });
 
@@ -277,7 +278,7 @@ if (!config.isProduction && config.paymentProviders.includes('mock')) {
 app.get('/api/scan/events', requireRole('scan', 'admin'), (req, res) => {
   const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Berlin' });
   const from = new Date(Date.now() - 6 * 3600e3).toLocaleDateString('sv-SE', { timeZone: 'Europe/Berlin' }); // der Abend zählt bis 6 Uhr früh
-  const evs = store.allEvents().filter((e) => e.date >= from).slice(0, 4);
+  const evs = store.allEvents().filter((e) => e.date >= from && e.status !== 'draft' && e.status !== 'cancelled').slice(0, 4);
   res.json({ today, events: evs.map((e) => ({ id: e.id, date: e.date, label: dateLong(e.date) })) });
 });
 app.get('/api/scan/stats/:eventId', requireRole('scan', 'admin'), (req, res) => {
@@ -324,7 +325,7 @@ app.get('/api/admin/overview', requireRole('admin'), (req, res) => {
   res.json({
     events: store.allEvents().map((e) => {
       const s = store.eventStats(e.id);
-      return { id: e.id, label: dateLong(e.date), cancelled: !!e.cancelled, sold: s.sold, doorSales: s.doorSales,
+      return { ...events.adminView(e), cancelled: e.status === 'cancelled', sold: s.sold, doorSales: s.doorSales,
         remaining: s.remaining, revenue: s.revenueCents, checkedIn: s.checkedIn, byType: s.byType,
         closedAt: e.closed_at, summary: store.eventSummary(e.id), log: store.eventLog(e.id) };
     }),
@@ -335,6 +336,34 @@ const adminOrder = (o) => ({
   id: o.id, no: orderNo(o.id), eventId: o.event_id, name: o.name, email: o.email, status: o.status, qty: o.qty, checkedIn: o.checked_in,
   total: o.total_cents, provider: o.provider, createdAt: o.created_at, emailSent: !!o.email_sent_at, note: o.note,
 });
+// Terminverwaltung
+const eventInput = (b) => ({ date: b.date, doors: b.doors, start: b.start, venue: b.venue, capacity: b.capacity,
+  early_limit: b.early_limit, reduced_limit: b.reduced_limit, status: b.status, note: b.note });
+const confirmError = (err, res, next) => (err.needsConfirm != null ? res.status(409).json({ error: err.message, needsConfirm: err.needsConfirm }) : next(err));
+app.get('/api/admin/events/new', requireRole('admin'), (req, res) => {
+  const d = require('./src/db').EVENT_DEFAULTS;
+  res.json({ doors: config.eventDefaults.doors, start: config.eventDefaults.start, venue: d.venue, capacity: d.capacity, early_limit: d.early, reduced_limit: d.reduced, statuses: store.STATUS });
+});
+app.post('/api/admin/events', requireRole('admin'), (req, res, next) => {
+  try { res.json({ ok: true, id: events.createEvent(eventInput(req.body)).id }); }
+  catch (err) { next(err); }
+});
+app.post('/api/admin/events/:id', requireRole('admin'), async (req, res, next) => {
+  try {
+    const r = events.updateEvent(req.params.id, eventInput(req.body), { confirmMove: req.body.confirmMove });
+    const mails = r.notify.length ? await events.notifyMoved(mailer, r) : null;
+    res.json({ ok: true, moved: r.moved, mails });
+  } catch (err) { confirmError(err, res, next); }
+});
+app.post('/api/admin/events/:id/cancel', requireRole('admin'), async (req, res, next) => {
+  try { res.json({ ok: true, ...(await events.cancelEvent(req.params.id, { confirm: req.body.confirm }, { stripe, mailer, fulfil })) }); }
+  catch (err) { confirmError(err, res, next); }
+});
+app.post('/api/admin/events/:id/delete', requireRole('admin'), (req, res, next) => {
+  try { events.deleteEvent(req.params.id); res.json({ ok: true }); }
+  catch (err) { next(err); }
+});
+
 app.get('/api/admin/orders/:eventId.csv', requireRole('admin'), (req, res) => {
   // Ein führendes = + - @ würde Excel als Formel ausführen
   const q = (v) => `"${String(v ?? '').replace(/^(?=[=+\-@\t\r])/, "'").replace(/"/g, '""')}"`;
@@ -344,7 +373,7 @@ app.get('/api/admin/orders/:eventId.csv', requireRole('admin'), (req, res) => {
     .concat(rows.map((o) => [orderNo(o.id), o.name, o.email, o.qty, o.checked_in, (o.total_cents / 100).toFixed(2).replace('.', ','), o.provider, when(o.created_at), o.note,
       store.getOrder(o.id).tickets.map((t) => t.id).join(' ')].map(q).join(';')))
     .join('\r\n');
-  res.type('text/csv; charset=utf-8').attachment(`gaesteliste-${req.params.eventId}.csv`).send('﻿' + csv);
+  res.type('text/csv; charset=utf-8').attachment(`gaesteliste-${store.getEvent(req.params.eventId)?.date || req.params.eventId}.csv`).send('﻿' + csv);
 });
 app.get('/api/admin/orders/:eventId', requireRole('admin'), (req, res) => {
   res.json(store.listOrders(req.params.eventId).map(adminOrder));
@@ -410,8 +439,15 @@ app.use((err, req, res, _next) => {
   res.status(status).send(`<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/styles.css"><body class="plain"><main class="narrow card"><h1>Hoppla</h1><p>${escapeHtml(message)}</p><a class="btn" href="/">Zur Startseite</a></main>${LEGAL_FOOTER}</body>`);
 });
 
+// IP-Adressen stehen nur im Arbeitsspeicher und höchstens eine Stunde (siehe Datenschutzerklärung, Speicherdauer)
+function pruneIps(now = Date.now()) {
+  for (const [ip, a] of attempts) if (now - (a.at || 0) > 3600e3 && a.until < now) attempts.delete(ip);
+  for (const [ip, h] of nlHits) if (now - h.since > 3600e3) nlHits.delete(ip);
+}
+
 // Abgelaufene Reservierungen regelmäßig freigeben
 setInterval(() => {
+  pruneIps();
   try { store.expireStale(); } catch (e) { console.error(e); }
   if (stripe.ready()) stripe.syncStale(fulfil).catch((e) => console.error(e));
   (async () => { for (const id of store.mailsDue()) await mailTickets(id); })().catch((e) => console.error(e));

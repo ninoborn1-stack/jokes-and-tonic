@@ -44,7 +44,22 @@
     renderSummary();
   }
 
+  // FAQ „Wann sind die nächsten Shows?“: aus den Terminen der Datenbank
+  function renderFaqDates() {
+    const el = $('#faq-dates');
+    if (!el) return;
+    const evs = data.events.filter((e) => !e.cancelled);
+    if (!evs.length) { el.textContent = 'Die nächsten Termine stehen bald fest. Melde dich zum Newsletter an, dann erfährst du es als Erste:r.'; return; }
+    const d = (iso) => { const p = parts(iso); return `${String(p.d).padStart(2, '0')}.${String(p.m).padStart(2, '0')}.${p.y}`; };
+    const list = evs.map((e) => d(e.date));
+    const times = new Set(evs.map((e) => `${e.doors}|${e.start}`));
+    el.textContent = `Die nächsten Termine: ${list.length > 1 ? `${list.slice(0, -1).join(', ')} und ${list.at(-1)}` : list[0]}. `
+      + (times.size === 1 ? `Einlass ${evs[0].doors}, Beginn ${evs[0].start}. ` : 'Einlass und Beginn stehen beim jeweiligen Termin. ')
+      + 'Jeder Termin ist einzeln buchbar.';
+  }
+
   function renderStatic() {
+    renderFaqDates();
     const bo = data.boxOffice;
     const boPrice = `${bo.final ? '' : 'voraussichtlich '}${euro(bo.price)}`;
     $('#box-office').textContent = `Abendkasse: ${boPrice}, nur solange Plätze frei sind.`;
@@ -80,6 +95,12 @@
   function renderDateList() {
     const box = $('#date-list-items');
     box.innerHTML = '';
+    const years = [...new Set(data.events.map((e) => e.date.slice(0, 4)))];
+    $('#date-list-title').textContent = years.length === 1 ? `Termine ${years[0]}` : 'Termine';
+    const active = data.events.filter((e) => !e.cancelled);
+    const same = (f) => active.length && active.every((e) => f(e) === f(active[0]));
+    $('#date-list-meta').textContent = !active.length ? 'Neue Termine folgen bald.'
+      : [same((e) => parts(e.date).wd) ? `jeweils ${parts(active[0].date).wd}` : '', same((e) => `${e.doors}|${e.start}`) ? `Einlass ${active[0].doors}, Beginn ${active[0].start}` : 'Uhrzeiten beim Termin'].filter(Boolean).join(', ');
     data.events.forEach((ev, i) => {
       const p = parts(ev.date);
       const a = document.createElement('a');
@@ -100,7 +121,7 @@
     $('#ns-day').textContent = String(p.d).padStart(2, '0');
     $('#ns-weekday').textContent = p.wdl;
     $('#ns-month').textContent = `${MONTHS[p.m - 1]} ${p.y}`;
-    $('#ns-meta').textContent = `Einlass ${ev.doors} · Beginn ${ev.start} · KamPBar`;
+    $('#ns-meta').textContent = `Einlass ${ev.doors} · Beginn ${ev.start} · ${(ev.venue || 'KamPBar').split(',')[0]}${ev.note ? ` · ${ev.note}` : ''}`;
     const sold = ev.capacity - ev.remaining;
     $('#ns-bar').style.width = `${Math.round((sold / ev.capacity) * 100)}%`;
     const st = $('#ns-status');
@@ -139,7 +160,7 @@
       b.className = 'date-btn';
       b.setAttribute('aria-pressed', String(ev.id === selected?.id));
       let status;
-      if (ev.cancelled) status = '<span class="left out">fällt aus</span>';
+      if (ev.cancelled) status = '<span class="left out">abgesagt</span>';
       else if (ev.soldOut) status = '<span class="left out">ausverkauft</span>';
       else if (ev.closed) status = '<span class="left out">beendet</span>';
       else if (!ev.salesOpen) status = '<span class="left out">nur Abendkasse</span>';
@@ -185,10 +206,13 @@
     cap.hidden = false;
     const sold = selected.capacity - selected.remaining;
     $('#cap-bar').style.width = `${Math.round((sold / selected.capacity) * 100)}%`;
-    $('#cap-text').textContent = selected.cancelled ? 'Dieser Termin fällt aus.'
+    $('#cap-text').textContent = selected.cancelled ? 'Dieser Termin ist abgesagt.'
       : selected.soldOut ? 'Ausverkauft'
       : !selected.salesOpen ? 'Online-Verkauf beendet'
       : `${dateLabel(selected.date)} · ${selected.remaining} von ${selected.capacity} Plätzen frei`;
+    const nb = $('#ev-note');
+    const extra = [selected.venue && !/^KamPBar, Kamp 25/.test(selected.venue) ? `Ort: ${selected.venue}` : '', selected.note || ''].filter(Boolean).join(' · ');
+    nb.hidden = !extra; nb.textContent = extra;
   }
 
   function renderSummary() {

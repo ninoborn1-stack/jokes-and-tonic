@@ -6,7 +6,7 @@
 const Stripe = require('stripe');
 const config = require('./config');
 const store = require('./store');
-const { dateLong, typeLabel, seatsOf } = require('./format');
+const { dateLong, typeLabel, seatsOf, venueOf } = require('./format');
 
 const MIN_SESSION_MINUTES = 30; // Vorgabe von Stripe für expires_at
 const WEBHOOK_PATH = '/api/webhooks/stripe';
@@ -24,7 +24,7 @@ const ready = () => !!(config.stripe.secretKey && config.stripe.webhookSecret);
 
 /** Positionen aus den gespeicherten Ticketpreisen. Rudeltickets als ein Paket, rabattierte Tickets als eigene Zeile. */
 function lineItems(order) {
-  const description = `${config.event.name}, ${dateLong(order.event.date)}, Einlass ${order.event.doors} Uhr, ${config.event.venue} Paderborn`;
+  const description = `${config.event.name}, ${dateLong(order.event.date)}, Einlass ${order.event.doors} Uhr, ${venueOf(order.event)}`;
   const groups = new Map();
   for (const t of order.tickets) {
     const seats = seatsOf(t.type);
@@ -56,7 +56,7 @@ async function createPayment(order) {
       customer_email: order.email,
       client_reference_id: order.id,
       metadata,
-      payment_intent_data: { metadata, description: `${config.event.name} ${order.event_id}, Bestellung ${order.id.slice(0, 8)}` },
+      payment_intent_data: { metadata, description: `${config.event.name} ${order.event.date}, Bestellung ${order.id.slice(0, 8)}` },
       allowed_payment_method_types: config.stripe.paymentMethods,
       expires_at: Math.floor(Date.now() / 1000) + minutes * 60 + 60, // eine Minute Luft, sonst lehnt Stripe genau 30 Minuten ab
       success_url: `${config.baseUrl}/bestellung/${order.id}`,

@@ -27,6 +27,19 @@ test('Rechtstexte sind fertig: keine Platzhalter, Stand-Datum, aktuelle Gesetze'
   }
 });
 
+test('Kein Gmail mehr, Datenschutz trennt Besucher und Team, SPOTIFIND verlinkt', () => {
+  for (const f of pages.concat(['site-config.js', 'app.js'])) assert.doesNotMatch(read(f), /gmail|googlemail/i, f);
+  const ds = read('datenschutz.html');
+  assert.doesNotMatch(ds, /<h3>Google/);
+  for (const c of ['jt_admin', 'jt_scan', 'jt_cam']) assert.match(ds, new RegExp(`<b>${c}</b>`));
+  assert.match(ds, /Externe Links/);
+  assert.match(ds, /IP-Adressen im Arbeitsspeicher/);
+  const idx = read('index.html');
+  assert.match(idx, /id="lineup-spotifind" href="https:\/\/spotifind\.de\/jokes-tonic-paderborn" target="_blank" rel="noopener"/);
+  assert.match(idx, /<span>Ungefiltert<\/span> <span class="o">lustig\.<\/span>/);
+  assert.doesNotMatch(idx, /13\.05\./, 'keine festen Termine im Text');
+});
+
 test('Jede Seite verlinkt Impressum, Datenschutz und AGB im Footer und lädt nichts von Drittservern', () => {
   for (const f of pages) {
     const footer = read(f).match(/<footer[\s\S]*<\/footer>/)?.[0] || '';

@@ -12,8 +12,7 @@ const isProduction = env.NODE_ENV === 'production' || env.RENDER === 'true';
 const dataDir = env.DATA_DIR || path.join(__dirname, '..', 'data');
 const stripeTestMode = /^(sk|rk)_test_/.test(env.STRIPE_SECRET_KEY || '');
 
-// Termine 2027: einmal im Monat, donnerstags. Jeder Termin hat eigene Kontingente.
-// Neue Termine einfach unten anhängen (Format JJJJ-MM-TT).
+// Termine werden im Admin gepflegt (Datenbank). Diese Liste füllt nur eine leere Datenbank beim ersten Start.
 const DATES = ['2027-01-07', '2027-02-11', '2027-03-04', '2027-04-01', '2027-05-13', '2027-06-03'];
 const DOORS = '18:30';
 const START = '19:30';
@@ -37,18 +36,18 @@ module.exports = {
     subtitle: 'Paderborn unfiltered',
     venue: 'KamPBar',
     address: 'Kamp 25, 33098 Paderborn',
-    capacity: 60,
+    capacity: 60, // Vorgabe für neue Termine
     host: 'Helene von Troja',
   },
 
+  // Startbestand und Vorgaben für neue Termine (Ort, Kapazität, Uhrzeiten stehen danach pro Termin in der Datenbank)
   events: DATES.map((date) => ({ id: date, date, doors: DOORS, start: START })),
-  // Termine, die ausfallen (z. B. '2027-04-01'), hier eintragen:
-  cancelledDates: [],
+  eventDefaults: { doors: DOORS, start: START },
 
-  // Preise in Cent, Kontingente gelten pro Termin.
+  // Preise in Cent, gelten für alle Termine. limitPerEvent ist die Vorgabe für neue Termine, das echte Kontingent steht pro Termin.
   // seats = Plätze pro gekauftem Ticket (Rudelticket: 4 Plätze, 4 QR-Codes). Standard ist 1.
   ticketTypes: [
-    { id: 'early', label: 'Early Bird', price: 1699, limitPerEvent: 15, note: 'Die ersten 15, danach weg' },
+    { id: 'early', label: 'Early Bird', price: 1699, limitPerEvent: 15, note: 'Die ersten {n}, danach weg' },
     { id: 'reduced', label: 'Ermäßigt', price: 1999, limitPerEvent: 15, note: 'Studierendenausweis beim Einlass vorzeigen' },
     { id: 'normal', label: 'Normal', price: NORMAL_PRICE, note: null },
     {

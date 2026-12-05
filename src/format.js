@@ -60,6 +60,9 @@ function organizerLine() {
   return `Veranstalterin: ${o.name} (${o.stageName}), ${o.street}, ${o.city} · Steuernummer ${o.taxNumber}`;
 }
 
+/** Ort eines Termins, z. B. „KamPBar, Kamp 25, 33098 Paderborn“. */
+const venueOf = (ev) => ev?.venue || `${config.event.venue}, ${config.event.address}`;
+
 /** Rechtstexte für Mails und PDF. */
 const legalLinks = () => [['Impressum', 'impressum'], ['Datenschutz', 'datenschutz'], ['AGB', 'agb']].map(([label, path]) => ({ label, url: `${config.baseUrl}/${path}` }));
 
@@ -70,4 +73,4 @@ const escapeHtml = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&a
 /** Kurze Bestellnummer für Belege. Der volle Wert ist der geheime Link zur Bestellung. */
 const orderNo = (id) => id.slice(0, 8);
 
-module.exports = { legalLinks, NO_WITHDRAWAL, orderNo, euro, dateLong, typeLabel, escapeHtml, taxNote, organizerLine, vatCents, orderLines, ticketLabels, seatsOf };
+module.exports = { venueOf, legalLinks, NO_WITHDRAWAL, orderNo, euro, dateLong, typeLabel, escapeHtml, taxNote, organizerLine, vatCents, orderLines, ticketLabels, seatsOf };

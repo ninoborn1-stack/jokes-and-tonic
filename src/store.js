@@ -1,7 +1,7 @@
 const crypto = require('crypto');
 const config = require('./config');
 const { db, tx } = require('./db');
-const { typeLabel, seatsOf, euro } = require('./format');
+const { typeLabel, seatsOf, euro, dateLong } = require('./format');
 
 const nowIso = () => new Date().toISOString();
 const newId = (bytes = 12) => crypto.randomBytes(bytes).toString('base64url');
@@ -28,38 +28,51 @@ function getEvent(id) {
   return db.prepare('SELECT * FROM events WHERE id = ?').get(id);
 }
 
+// Status eines Termins: draft (Entwurf), on_sale (im Verkauf), sold_out (manuell ausverkauft),
+// closed (Online-Verkauf geschlossen, Abendkasse geht weiter), cancelled (abgesagt)
+const STATUS = { draft: 'Entwurf', on_sale: 'Im Verkauf', sold_out: 'Ausverkauft (manuell)', closed: 'Verkauf geschlossen', cancelled: 'Abgesagt' };
+
+/** Kontingent einer Ticketart an diesem Termin (null = nur die Kapazität zählt). */
+function limitFor(ev, t) {
+  if (t.id === 'early') return ev.early_limit ?? t.limitPerEvent ?? null;
+  if (t.id === 'reduced') return ev.reduced_limit ?? t.limitPerEvent ?? null;
+  return t.limitPerEvent || null;
+}
+
 function salesOpen(ev) {
-  if (!ev || ev.cancelled || ev.closed_at) return false;
+  if (!ev || ev.status !== 'on_sale' || ev.closed_at) return false;
   const close = new Date(ev.start_utc).getTime() - config.salesCloseMinutesBeforeStart * 60000;
   return Date.now() < close;
 }
 
 function availability(ev) {
   const sold = occupied(ev.id) + ev.door_sales;
-  const remaining = Math.max(0, config.event.capacity - sold);
+  const capacity = ev.capacity ?? config.event.capacity;
+  const remaining = Math.max(0, capacity - sold);
   const types = config.ticketTypes.map((t) => {
     const seats = t.seats || 1;
+    const limit = limitFor(ev, t);
     let left = remaining;
-    if (t.limitPerEvent) left = Math.min(left, Math.max(0, t.limitPerEvent - occupied(ev.id, t.id)));
+    if (limit != null) left = Math.min(left, Math.max(0, limit - occupied(ev.id, t.id)));
     // remaining zählt hier gekaufte Tickets: ein Rudelticket braucht 4 freie Plätze
     return {
-      id: t.id, label: t.label, price: t.price, note: t.note, limit: t.limitPerEvent || null,
+      id: t.id, label: t.label, price: t.price, note: t.note ? t.note.replace('{n}', limit ?? '') : null, limit,
       seats, icon: t.icon || null, remaining: Math.floor(left / seats),
     };
   });
-  return { remaining, capacity: config.event.capacity, soldOut: remaining === 0, types };
+  return { remaining, capacity, soldOut: remaining === 0 || ev.status === 'sold_out', types };
 }
 
 function publicEvent(ev) {
   return {
-    id: ev.id, date: ev.date, doors: ev.doors, start: ev.start,
-    cancelled: !!ev.cancelled, closed: !!ev.closed_at, salesOpen: salesOpen(ev), ...availability(ev),
+    id: ev.id, date: ev.date, doors: ev.doors, start: ev.start, venue: ev.venue, note: ev.note || null,
+    cancelled: ev.status === 'cancelled', closed: !!ev.closed_at, salesOpen: salesOpen(ev), ...availability(ev),
   };
 }
 
-/** Kommende Termine (ab heute), für die Startseite. */
-function upcomingEvents(limit = 6) {
-  const rows = db.prepare('SELECT * FROM events WHERE start_utc > ? ORDER BY date LIMIT ?').all(nowIso(), limit);
+/** Kommende Termine für die Startseite: ohne Entwürfe, vergangene fallen automatisch weg. */
+function upcomingEvents(limit = 12) {
+  const rows = db.prepare(`SELECT * FROM events WHERE start_utc > ? AND status <> 'draft' ORDER BY start_utc LIMIT ?`).all(nowIso(), limit);
   return rows.map(publicEvent);
 }
 
@@ -257,7 +270,7 @@ function markPaid(orderId, { providerRef } = {}) {
     if (!held) {
       const ev = getEvent(o.event_id);
       const count = db.prepare('SELECT COUNT(*) n FROM tickets WHERE order_id = ?').get(orderId).n;
-      const freeNow = config.event.capacity - (occupied(ev.id) + ev.door_sales);
+      const freeNow = (ev.capacity ?? config.event.capacity) - (occupied(ev.id) + ev.door_sales);
       if (count > freeNow) note = `ÜBERBUCHT: Zahlung kam nach Ablauf der Reservierung (${count} Tickets, ${freeNow} frei). Bitte prüfen/erstatten.`;
     }
     db.prepare(`UPDATE orders SET status = 'paid', paid_at = ?, provider_ref = COALESCE(?, provider_ref), note = ? WHERE id = ?`)
@@ -354,10 +367,12 @@ function checkIn(code, eventId) {
     if (!t) return { result: 'invalid', message: 'Ticket unbekannt' };
     const ticket = { id: t.id, type: t.type, typeLabel: typeLabel(t.type), name: t.name, eventId: t.event_id };
     const ev = getEvent(eventId || t.event_id);
+    const own = getEvent(t.event_id);
+    if (own?.status === 'cancelled') return { result: 'cancelled', message: `Der Termin am ${dateLong(own.date)} ist abgesagt, kein Einlass.`, ticket };
     if (ev?.closed_at || ev?.checked_in_total != null) return { result: 'closed', message: 'Für diesen Termin ist der Einlass beendet.' };
     if (t.order_status === 'refunded') return { result: 'refunded', message: 'Das Geld wurde erstattet, kein Einlass.', ticket };
     if (t.status !== 'valid') return { result: 'invalid', message: 'Ticket nicht bezahlt oder storniert', ticket };
-    if (eventId && t.event_id !== eventId) return { result: 'wrong_event', message: `Ticket gilt für ${t.event_id}`, ticket };
+    if (eventId && t.event_id !== eventId) return { result: 'wrong_event', message: `Ticket gilt für ${own ? dateLong(own.date) : t.event_id}`, ticket };
     if (t.checked_in_at) return { result: 'used', message: 'Ticket wurde bereits benutzt', ticket, checkedInAt: t.checked_in_at };
     const at = nowIso();
     db.prepare('UPDATE tickets SET checked_in_at = ? WHERE id = ? AND checked_in_at IS NULL').run(at, t.id);
@@ -387,6 +402,7 @@ function adjustDoorSales(eventId, delta) {
     const ev = getEvent(eventId);
     if (!ev) throw new UserError('Termin nicht gefunden.', 404);
     if (ev.closed_at) throw new UserError('Der Einlass ist geschlossen.', 409);
+    if (ev.status === 'cancelled') throw new UserError('Der Termin ist abgesagt.', 409);
     const next = Math.max(0, ev.door_sales + Math.sign(delta));
     if (delta > 0 && availability(ev).remaining === 0) throw new UserError('Ausverkauft – kein Platz mehr frei.', 409);
     db.prepare('UPDATE events SET door_sales = ? WHERE id = ?').run(next, eventId);
@@ -432,6 +448,7 @@ function createGuestTickets({ eventId, name, email, qty }) {
   return tx(() => {
     const ev = getEvent(eventId);
     if (!ev) throw new UserError('Termin nicht gefunden.', 404);
+    if (ev.status === 'cancelled') throw new UserError('Der Termin ist abgesagt.', 409);
     if (availability(ev).remaining < qty) throw new UserError('Nicht genug Plätze frei.', 409);
     const id = newId(16);
     const now = nowIso();
@@ -461,11 +478,12 @@ function searchOrders(q) {
 }
 
 function allEvents() {
-  return db.prepare('SELECT * FROM events ORDER BY date').all();
+  return db.prepare('SELECT * FROM events ORDER BY start_utc').all();
 }
 
 module.exports = {
   claimMail, mailsDue, setClosed, eventLog, pendingOrders, eventSummary, searchOrders,
+  STATUS, limitFor, occupied, salesOpen, nowIso, newId, EMAIL_RE,
   UserError, attachSession, staleSessions, orderByPayment, markRefunded, notePartialRefund, typeById, getEvent, publicEvent, upcomingEvents, createOrder, getOrder, markPaid,
   cancelPending, expireStale, markEmailSent, checkIn, undoCheckIn, eventStats, adjustDoorSales,
   createGuestTickets, listOrders, allEvents, priceOrder, checkDiscount, createSignup, confirmSignup, markCodeSent,

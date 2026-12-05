@@ -108,25 +108,63 @@ function berlinToUtcIso(date, time) {
   return new Date(guess - offsetMin(guess) * 60000).toISOString();
 }
 
-function syncEvents() {
-  const upsert = db.prepare(`
-    INSERT INTO events (id, date, doors, start, start_utc, cancelled) VALUES (?, ?, ?, ?, ?, ?)
-    ON CONFLICT(id) DO UPDATE SET doors = excluded.doors, start = excluded.start,
-      start_utc = excluded.start_utc, cancelled = excluded.cancelled`);
-  for (const e of config.events) {
-    upsert.run(e.id, e.date, e.doors, e.start, berlinToUtcIso(e.date, e.start),
-      config.cancelledDates.includes(e.date) ? 1 : 0);
+// Termine stehen in der Datenbank und werden im Admin gepflegt. Beim ersten Start mit dieser Version
+// werden die Termine aus config.events einmalig übernommen; danach ändert die Config nichts mehr daran.
+const addEventCol = (name, def) => { if (!eventCols.includes(name)) db.exec(`ALTER TABLE events ADD COLUMN ${name} ${def}`); };
+addEventCol('venue', `TEXT NOT NULL DEFAULT ''`);
+addEventCol('capacity', 'INTEGER');
+addEventCol('early_limit', 'INTEGER');
+addEventCol('reduced_limit', 'INTEGER');
+addEventCol('status', `TEXT NOT NULL DEFAULT 'on_sale'`); // draft | on_sale | sold_out | closed | cancelled
+addEventCol('note', 'TEXT');
+addEventCol('ics_seq', 'INTEGER NOT NULL DEFAULT 0'); // steigt bei jeder Verschiebung, damit Kalender den Termin aktualisieren
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+  -- Protokoll aller Änderungen an Terminen (wer, wann, was)
+  CREATE TABLE IF NOT EXISTS event_changes (
+    event_id TEXT NOT NULL,
+    at       TEXT NOT NULL,
+    actor    TEXT NOT NULL,
+    action   TEXT NOT NULL,                 -- created | updated | moved | cancelled | deleted | migrated
+    detail   TEXT NOT NULL
+  );
+  -- Benachrichtigungen pro Bestellung (Verschiebung, Absage), damit niemand eine Mail doppelt bekommt
+  CREATE TABLE IF NOT EXISTS order_notices (
+    order_id TEXT NOT NULL,
+    kind     TEXT NOT NULL,                 -- z. B. moved:3 | cancelled
+    at       TEXT NOT NULL,
+    PRIMARY KEY (order_id, kind)
+  );
+`);
+
+const EVENT_DEFAULTS = {
+  venue: `${config.event.venue}, ${config.event.address}`,
+  capacity: config.event.capacity,
+  early: config.ticketTypes.find((t) => t.id === 'early')?.limitPerEvent ?? 15,
+  reduced: config.ticketTypes.find((t) => t.id === 'reduced')?.limitPerEvent ?? 15,
+};
+
+function migrateEvents() {
+  const done = db.prepare(`SELECT 1 FROM settings WHERE key = 'events_in_db'`).get();
+  // Fehlende Werte immer auffüllen (auch bei alten Zeilen aus einem Backup)
+  db.prepare(`UPDATE events SET venue = ? WHERE venue = ''`).run(EVENT_DEFAULTS.venue);
+  db.prepare('UPDATE events SET capacity = ? WHERE capacity IS NULL').run(EVENT_DEFAULTS.capacity);
+  db.prepare('UPDATE events SET early_limit = ? WHERE early_limit IS NULL').run(EVENT_DEFAULTS.early);
+  db.prepare('UPDATE events SET reduced_limit = ? WHERE reduced_limit IS NULL').run(EVENT_DEFAULTS.reduced);
+  db.prepare(`UPDATE events SET status = 'cancelled' WHERE cancelled = 1 AND status <> 'cancelled'`).run();
+  if (done) return;
+  const now = new Date().toISOString();
+  const ins = db.prepare(`INSERT OR IGNORE INTO events (id, date, doors, start, start_utc, venue, capacity, early_limit, reduced_limit, status)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'on_sale')`);
+  const log = db.prepare(`INSERT INTO event_changes (event_id, at, actor, action, detail) VALUES (?, ?, 'System', 'migrated', ?)`);
+  for (const e of config.events || []) {
+    const r = ins.run(e.id, e.date, e.doors, e.start, berlinToUtcIso(e.date, e.start), EVENT_DEFAULTS.venue, EVENT_DEFAULTS.capacity, EVENT_DEFAULTS.early, EVENT_DEFAULTS.reduced);
+    log.run(e.id, now, r.changes ? 'Aus der Config übernommen' : 'War schon in der Datenbank, unverändert übernommen');
   }
-  // Termine, die aus der Config entfernt wurden: ohne Tickets löschen, mit Tickets als ausgefallen markieren
-  const ids = new Set(config.events.map((e) => e.id));
-  for (const { id } of db.prepare('SELECT id FROM events').all()) {
-    if (ids.has(id)) continue;
-    const used = db.prepare('SELECT 1 FROM tickets WHERE event_id = ? LIMIT 1').get(id);
-    if (used) db.prepare('UPDATE events SET cancelled = 1 WHERE id = ?').run(id);
-    else db.prepare('DELETE FROM events WHERE id = ?').run(id);
-  }
+  db.prepare(`INSERT INTO settings (key, value) VALUES ('events_in_db', ?)`).run(now);
 }
-syncEvents();
+migrateEvents();
 
 /** Führt fn in einer Transaktion aus (node:sqlite ist synchron → atomar im Prozess). */
 function tx(fn) {
@@ -141,4 +179,4 @@ function tx(fn) {
   }
 }
 
-module.exports = { db, tx, berlinToUtcIso };
+module.exports = { db, tx, berlinToUtcIso, EVENT_DEFAULTS };

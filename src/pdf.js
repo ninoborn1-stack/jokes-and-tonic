@@ -3,7 +3,7 @@ const path = require('path');
 const PDFDocument = require('pdfkit');
 const config = require('./config');
 const { qrPng } = require('./qr');
-const { euro, dateLong, ticketLabels, orderNo, legalLinks, NO_WITHDRAWAL } = require('./format');
+const { venueOf, euro, dateLong, ticketLabels, orderNo, legalLinks, NO_WITHDRAWAL } = require('./format');
 
 const root = path.join(__dirname, '..');
 const font = (family, weight) => path.join(root, 'node_modules/@fontsource', family, `files/${family}-latin-${weight}-normal.woff`);
@@ -35,7 +35,7 @@ async function ticketsPdf(order) {
     line(`${config.event.name} – ${config.event.subtitle}`, 132, 'bold', 13, GREY);
     line(dateLong(order.event.date), 156, 'head', 32);
     line(`Einlass ${order.event.doors} Uhr · Beginn ${order.event.start} Uhr`, 208, 'bold', 14);
-    line(`${config.event.venue}, ${config.event.address}`, 229, 'text', 13, GREY);
+    line(venueOf(order.event), 229, 'text', 13, GREY);
 
     doc.roundedRect(M, 262, W - 2 * M, 36, 6).fill(ACCENT);
     doc.font('bold').fontSize(14).fillColor('#fff')

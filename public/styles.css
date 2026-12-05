@@ -168,6 +168,7 @@ section { padding: 72px 0; }
 .bar { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
 .bar > i { display: block; height: 100%; background: var(--neon); }
 .capacity p { margin: 8px 0 0; font-size: .9rem; color: var(--muted); }
+.capacity .ev-note { color: var(--text); }
 
 .summary { position: sticky; top: 76px; }
 .summary h3 { margin-bottom: 12px; }
@@ -178,11 +179,12 @@ section { padding: 72px 0; }
 .tax-note { font-size: .78rem; color: var(--muted); margin: -12px 0 16px; }
 
 label.field { display: block; margin: 0 0 12px; font-size: .9rem; color: var(--muted); }
-label.field input {
+label.field input, label.field select, label.field textarea {
   display: block; width: 100%; margin-top: 4px; padding: 11px 12px; border-radius: var(--radius);
   border: 1px solid var(--line); background: var(--bg); color: var(--text); font: inherit;
 }
-label.field input:focus { outline: 2px solid var(--neon); outline-offset: -1px; border-color: transparent; }
+label.field textarea { min-height: 70px; resize: vertical; }
+label.field input:focus, label.field select:focus, label.field textarea:focus { outline: 2px solid var(--neon); outline-offset: -1px; border-color: transparent; }
 .pay-options { display: grid; gap: 6px; margin: 4px 0 14px; border: 0; padding: 0; }
 .pay-options legend { font-size: .9rem; color: var(--muted); margin-bottom: 6px; }
 .pay-opt { display: flex; gap: 10px; align-items: center; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius); cursor: pointer; font-size: .95rem; }

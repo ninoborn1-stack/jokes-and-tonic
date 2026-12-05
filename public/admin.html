@@ -25,6 +25,15 @@
     .sums div { border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px; }
     .sums b { display: block; font-size: 1.2rem; }
     .sums span { color: var(--muted); font-size: .85rem; }
+    .ev-list { display: grid; gap: 10px; margin-top: 14px; }
+    .ev-item { border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; display: grid; gap: 6px; }
+    .ev-item h4 { margin: 0; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .ev-item p { margin: 0; color: var(--muted); font-size: .9rem; }
+    .ev-form-grid { display: grid; gap: 0 12px; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
+    .ev-form-grid .wide { grid-column: 1 / -1; }
+    .hint { display: block; font-size: .78rem; margin-top: 3px; }
+    .log { font-size: .85rem; color: var(--muted); margin: 0; padding-left: 18px; }
+    .btn.danger { border-color: var(--bad); color: var(--bad); }
     /* Handy: jede Bestellung als Block statt als breite Tabelle */
     @media (max-width: 900px) {
       .orders thead { display: none; }
@@ -58,6 +67,31 @@
           <tbody id="events"></tbody>
         </table>
       </div>
+
+      <section class="card" id="manage">
+        <div class="orders-head"><h3 style="margin:0">Termine verwalten</h3><button class="btn small primary" id="ev-new" type="button">Neuer Termin</button></div>
+        <p class="muted" style="margin:8px 0 0;font-size:.9rem">Preise gelten für alle Termine. Entwürfe sind auf der Startseite nicht zu sehen, vergangene Termine verschwinden dort automatisch.</p>
+        <form id="ev-form" hidden style="margin-top:16px;border-top:1px solid var(--line);padding-top:16px">
+          <h4 id="ev-form-title" style="margin-top:0">Neuer Termin</h4>
+          <div class="ev-form-grid">
+            <label class="field">Datum<input name="date" type="date" required></label>
+            <label class="field">Einlass<input name="doors" type="time" required></label>
+            <label class="field">Beginn<input name="start" type="time" required></label>
+            <label class="field">Status<select name="status"></select></label>
+            <label class="field wide">Ort<input name="venue" maxlength="200" required></label>
+            <label class="field">Kapazität<input name="capacity" type="number" min="1" max="1000" required><span class="hint" data-hint="capacity"></span></label>
+            <label class="field">Early Bird<input name="early_limit" type="number" min="0" max="1000" required><span class="hint" data-hint="early_limit"></span></label>
+            <label class="field">Ermäßigt<input name="reduced_limit" type="number" min="0" max="1000" required><span class="hint" data-hint="reduced_limit"></span></label>
+            <label class="field wide">Notiz (optional, steht auf der Startseite, z. B. Line-up)<textarea name="note" maxlength="300"></textarea></label>
+          </div>
+          <p class="muted" id="ev-move-hint" hidden style="font-size:.9rem"></p>
+          <div class="acts"><button class="btn primary">Speichern</button><button class="btn ghost" type="button" id="ev-cancel-form">Abbrechen</button></div>
+          <p class="error" id="ev-msg" role="status"></p>
+          <div id="ev-log"></div>
+        </form>
+        <div class="ev-list" id="ev-list"></div>
+        <p class="muted" id="ev-result" role="status" style="margin-bottom:0"></p>
+      </section>
 
       <section class="card" id="closing" hidden></section>
 
@@ -138,12 +172,13 @@
         if (!d.mail) w.push('Kein Brevo-Zugang eingerichtet: Ticket-Mails werden nur als Datei in data/outbox gespeichert.');
         $('#warnings').innerHTML = w.map((x) => `<p class="notice">${esc(x)}</p>`).join('');
         $('#events').innerHTML = d.events.map((e) => `<tr data-id="${e.id}" class="${e.id === current ? 'sel' : ''}">
-          <td>${esc(e.label)}${e.cancelled ? ' <span class="badge bad">fällt aus</span>' : ''}${e.closedAt ? ' <span class="badge">geschlossen</span>' : ''}</td>
+          <td>${esc(e.label)}${e.status !== 'on_sale' ? ` <span class="badge ${e.cancelled ? 'bad' : 'warn'}">${esc(e.statusLabel)}</span>` : ''}${e.closedAt ? ' <span class="badge">Einlass zu</span>' : ''}</td>
           <td class="num">${e.sold}</td><td class="num">${e.doorSales}</td><td class="num">${e.remaining}</td><td class="num">${e.checkedIn}</td>
           <td class="num">${euro(e.revenue)}</td>
           <td>${e.byType.map((t) => `${labels[t.type] || t.type} ${t.n}`).join(' · ') || '–'}</td></tr>`).join('');
         document.querySelectorAll('#events tr').forEach((tr) => tr.onclick = () => { current = tr.dataset.id; $('#q').value = ''; load(); });
         events = d.events;
+        renderManage();
         const c = d.cleanup && Object.entries({ orders: 'nicht bezahlte Bestellungen', signups: 'unbestätigte Newsletter-Anmeldungen', consents: 'Einwilligungsnachweise', scans: 'Ticket-Scans', backups: 'Backups' })
           .map(([k, label]) => [d.cleanup.deleted[k] || 0, label]);
         const n = c ? c.reduce((s, [x]) => s + x, 0) : 0;
@@ -172,6 +207,101 @@
         };
       }
 
+      // ---------- Termine verwalten ----------
+      let defaults = null;
+      let editing = null; // Termin-ID oder null für „neu“
+      const form = $('#ev-form');
+      const ACTION = { created: 'angelegt', updated: 'geändert', moved: 'verschoben', cancelled: 'abgesagt', deleted: 'gelöscht', migrated: 'übernommen' };
+
+      function renderManage() {
+        const list = events.filter((e) => !e.past);
+        $('#ev-list').innerHTML = list.length ? list.map((e) => `<div class="ev-item">
+          <h4>${esc(e.label)} <span class="badge ${e.status === 'cancelled' ? 'bad' : e.status === 'on_sale' ? '' : 'warn'}">${esc(e.statusLabel)}</span></h4>
+          <p>Einlass ${esc(e.doors)} · Beginn ${esc(e.start)} · ${esc(e.venue)}</p>
+          <p>${e.taken} von ${e.capacity} Plätzen vergeben · Early Bird ${e.earlyTaken}/${e.early_limit} · Ermäßigt ${e.reducedTaken}/${e.reduced_limit} · ${e.affected} ${e.affected === 1 ? 'Bestellung' : 'Bestellungen'}</p>
+          ${e.note ? `<p>Notiz: ${esc(e.note)}</p>` : ''}
+          <div class="acts">${e.status !== 'cancelled' ? `<button class="btn small" type="button" data-edit="${e.id}">Bearbeiten / Verschieben</button><button class="btn small danger" type="button" data-cancel="${e.id}">Absagen</button>` : `<button class="btn small" type="button" data-log="${e.id}">Protokoll</button>${e.affected ? `<button class="btn small danger" type="button" data-cancel="${e.id}">Absage erneut ausführen</button>` : ''}`}${!e.orders ? `<button class="btn small ghost" type="button" data-delete="${e.id}">Löschen</button>` : ''}</div>
+        </div>`).join('') : '<p class="muted">Keine kommenden Termine. Leg oben einen neuen an.</p>';
+        document.querySelectorAll('[data-edit]').forEach((b) => b.onclick = () => openForm(events.find((e) => e.id === b.dataset.edit)));
+        document.querySelectorAll('[data-log]').forEach((b) => b.onclick = () => openForm(events.find((e) => e.id === b.dataset.log), true));
+        document.querySelectorAll('[data-cancel]').forEach((b) => b.onclick = () => cancelEvent(events.find((e) => e.id === b.dataset.cancel), b));
+        document.querySelectorAll('[data-delete]').forEach((b) => b.onclick = () => deleteEvent(events.find((e) => e.id === b.dataset.delete)));
+      }
+
+      async function openForm(ev, readOnly = false) {
+        if (!defaults) defaults = await api('/api/admin/events/new');
+        editing = ev ? ev.id : null;
+        const v = ev || { ...defaults, date: '', status: 'draft', note: '' };
+        form.status.innerHTML = Object.entries(defaults.statuses).filter(([k]) => k !== 'cancelled').map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join('');
+        for (const k of ['date', 'doors', 'start', 'venue', 'capacity', 'early_limit', 'reduced_limit', 'note']) form[k].value = v[k] ?? '';
+        if (v.status !== 'cancelled') form.status.value = v.status;
+        form.querySelectorAll('input, select, textarea, button:not(#ev-cancel-form)').forEach((el) => { el.disabled = readOnly; });
+        $('#ev-form-title').textContent = ev ? `${readOnly ? 'Protokoll' : 'Bearbeiten'}: ${ev.label}` : 'Neuer Termin';
+        form.querySelector('[data-hint="capacity"]').textContent = ev ? `mindestens ${ev.taken} (schon vergeben)` : '';
+        form.querySelector('[data-hint="early_limit"]').textContent = ev ? `mindestens ${ev.earlyTaken}` : '';
+        form.querySelector('[data-hint="reduced_limit"]').textContent = ev ? `mindestens ${ev.reducedTaken}` : '';
+        $('#ev-move-hint').hidden = !ev?.affected;
+        $('#ev-move-hint').textContent = ev?.affected ? `Neues Datum oder neue Uhrzeit: ${ev.affected === 1 ? 'Die eine Bestellung bekommt' : `Alle ${ev.affected} Bestellungen bekommen`} automatisch eine Mail mit dem neuen Termin. Die QR-Codes bleiben gültig.` : '';
+        $('#ev-log').innerHTML = ev?.changes?.length ? `<h4 style="margin-bottom:6px">Protokoll</h4><ul class="log">${ev.changes.map((c) => `<li>${when(c.at)} Uhr, ${esc(c.actor)}, ${ACTION[c.action] || esc(c.action)}: ${esc(c.detail)}</li>`).join('')}</ul>` : '';
+        $('#ev-msg').textContent = '';
+        form.hidden = false;
+        form.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+      }
+
+      // POST, das bei „bitte bestätigen“ (409 mit needsConfirm) die Zahl zurückgibt statt zu werfen
+      async function post(url, body) {
+        const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        if (res.status === 401) { $('#app').hidden = true; $('#login').hidden = false; throw new Error('Nicht angemeldet'); }
+        const d = await res.json();
+        if (res.status === 409 && d.needsConfirm != null) return { needsConfirm: d.needsConfirm };
+        if (!res.ok) throw new Error(d.error || 'Fehler');
+        return d;
+      }
+      const mailInfo = (m) => (m ? ` ${m.sent} ${m.sent === 1 ? 'Mail' : 'Mails'} verschickt.${m.failed.length ? ` Fehlgeschlagen: ${m.failed.join(', ')}. Bitte diese Personen selbst anschreiben.` : ''}` : '');
+
+      $('#ev-new').onclick = () => openForm(null);
+      $('#ev-cancel-form').onclick = () => { form.hidden = true; };
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const body = Object.fromEntries(['date', 'doors', 'start', 'status', 'venue', 'capacity', 'early_limit', 'reduced_limit', 'note'].map((k) => [k, form[k].value]));
+        const btn = form.querySelector('button.primary');
+        btn.disabled = true;
+        try {
+          let r = await post(editing ? `/api/admin/events/${editing}` : '/api/admin/events', body);
+          if (r.needsConfirm != null) {
+            const ev = events.find((x) => x.id === editing);
+            const neu = new Date(`${body.date}T12:00:00`).toLocaleDateString('de-DE', { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' });
+            if (!confirm(`${ev.label} verschieben auf ${neu}, Einlass ${body.doors}, Beginn ${body.start}?\n\n${r.needsConfirm} ${r.needsConfirm === 1 ? 'Bestellung ist' : 'Bestellungen sind'} betroffen. Alle Käufer:innen bekommen sofort eine Mail mit dem neuen Termin, den Tickets als PDF, einem neuen Kalendereintrag und dem Hinweis, dass sie bis zum Beginn des neuen Termins eine Erstattung verlangen können. Die QR-Codes bleiben gültig.`)) { btn.disabled = false; return; }
+            r = await post(`/api/admin/events/${editing}`, { ...body, confirmMove: r.needsConfirm });
+          }
+          form.hidden = true;
+          $('#ev-result').textContent = (editing ? (r.moved ? 'Termin verschoben.' : 'Termin gespeichert.') : 'Termin angelegt.') + mailInfo(r.mails);
+          load();
+        } catch (err) { $('#ev-msg').textContent = err.message; }
+        btn.disabled = false;
+      });
+
+      async function cancelEvent(ev, b) {
+        try {
+          const first = await post(`/api/admin/events/${ev.id}/cancel`, { confirm: -1 });
+          const n = first.needsConfirm;
+          if (!confirm(`${ev.label} wirklich absagen?\n\n${n} bezahlte ${n === 1 ? 'Bestellung wird' : 'Bestellungen werden'} automatisch über Stripe erstattet, alle Käufer:innen bekommen eine Absage-Mail, die QR-Codes werden ungültig. Der Termin wird nicht mehr verkauft.\n\nDas lässt sich nicht rückgängig machen.`)) return;
+          b.disabled = true; b.textContent = 'Wird abgesagt …';
+          const r = await post(`/api/admin/events/${ev.id}/cancel`, { confirm: n });
+          if (r.needsConfirm != null) { alert('Inzwischen hat sich die Zahl der Bestellungen geändert. Bitte noch einmal.'); load(); return; }
+          $('#ev-result').textContent = `${ev.label} abgesagt: ${r.refunded} über Stripe erstattet${r.voided ? `, ${r.voided} ohne Zahlung storniert` : ''}, ${r.mailed} Absage-Mails.`
+            + (r.failed.length ? ` Erstattung fehlgeschlagen: ${r.failed.join(', ')}. Bitte „Absage erneut ausführen“ oder im Stripe-Dashboard prüfen.` : '')
+            + (r.mailFailed.length ? ` Mail fehlgeschlagen: ${r.mailFailed.join(', ')}.` : '');
+          load();
+        } catch (err) { alert(err.message); load(); }
+      }
+
+      async function deleteEvent(ev) {
+        if (!confirm(`${ev.label} löschen? Für diesen Termin gibt es keine Bestellungen.`)) return;
+        try { await post(`/api/admin/events/${ev.id}/delete`, {}); $('#ev-result').textContent = `${ev.label} gelöscht.`; if (current === ev.id) current = null; load(); }
+        catch (err) { alert(err.message); }
+      }
+
       let seq = 0;
       async function loadOrders() {
         const me = ++seq;
@@ -184,7 +314,7 @@
         $('#orders-title').textContent = search ? 'Suchergebnis' : `Bestellungen · ${ev.label}`;
         $('#csv').hidden = search;
         if (!search) $('#csv').href = `/api/admin/orders/${ev.id}.csv`;
-        const badge = (o) => (o.status === 'paid' ? `<span class="badge">${o.provider === 'guest' ? 'Gast' : 'bezahlt'}</span>` : o.status === 'refunded' ? '<span class="badge bad">erstattet</span>' : '<span class="badge warn">reserviert</span>')
+        const badge = (o) => (o.status === 'paid' ? `<span class="badge">${o.provider === 'guest' ? 'Gast' : 'bezahlt'}</span>` : o.status === 'refunded' ? `<span class="badge bad">${o.provider === 'guest' ? 'storniert' : 'erstattet'}</span>` : '<span class="badge warn">reserviert</span>')
           + (o.status === 'paid' && !o.emailSent && o.email ? ' <span class="badge bad">Mail fehlt</span>' : '');
         $('#orders').innerHTML = list.length ? list.map((o) => `<tr>
           <td data-l="Nr."><a href="/bestellung/${o.id}" target="_blank">${esc(o.no)}</a></td>

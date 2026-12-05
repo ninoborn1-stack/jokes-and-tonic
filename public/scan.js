@@ -229,7 +229,7 @@
   function showResult(r) {
     const el = $('#result');
     const t = r.ticket;
-    const titles = { ok: 'Gültig', used: 'Schon benutzt', invalid: 'Ungültig', wrong_event: 'Falscher Tag', refunded: 'Storniert', closed: 'Einlass geschlossen' };
+    const titles = { ok: 'Gültig', used: 'Schon benutzt', invalid: 'Ungültig', wrong_event: 'Falscher Tag', refunded: 'Storniert', closed: 'Einlass geschlossen', cancelled: 'Termin abgesagt' };
     el.className = `result ${r.result}`;
     el.innerHTML = `<div>
       <h1>${titles[r.result] || 'Fehler'}</h1>

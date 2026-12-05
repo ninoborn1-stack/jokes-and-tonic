@@ -4,7 +4,7 @@ const nodemailer = require('nodemailer');
 const config = require('./config');
 const { qrPayload, qrPng } = require('./qr');
 const { ticketsPdf, agbPdf } = require('./pdf');
-const { euro, dateLong, escapeHtml, taxNote, organizerLine, legalLinks, NO_WITHDRAWAL, orderLines, ticketLabels, orderNo } = require('./format');
+const { venueOf, euro, dateLong, escapeHtml, taxNote, organizerLine, legalLinks, NO_WITHDRAWAL, orderLines, ticketLabels, orderNo } = require('./format');
 
 // Versand über Brevo (Transaktions-Mails). Ohne BREVO_API_KEY werden Mails als .eml in data/outbox gespeichert.
 const outbox = path.join(config.dataDir, 'outbox');
@@ -36,16 +36,19 @@ function layout(title, inner) {
 const contactLine = () => `Fragen: ${config.mail.replyTo}, Telefon ${config.organizer.phone}`;
 const legalText = () => legalLinks().map((l) => `${l.label}: ${l.url}`).join('\n');
 
-/** Kalendereintrag (.ics) für den Abend. Das Ende ist geschätzt: zwei Stunden nach Beginn. */
-function eventIcs(ev) {
+/**
+ * Kalendereintrag (.ics) für den Abend. Das Ende ist geschätzt: zwei Stunden nach Beginn.
+ * UID bleibt bei einer Verschiebung gleich, SEQUENCE steigt: So ersetzen Kalender den alten Eintrag.
+ */
+function eventIcs(ev, { cancel = false } = {}) {
   const utc = (d) => new Date(d).toISOString().replace(/[-:]|\.\d+/g, '');
   const esc = (v) => String(v).replace(/([\\;,])/g, '\\$1');
   return Buffer.from([
-    'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Jokes & Tonic//Tickets//DE', 'METHOD:PUBLISH', 'BEGIN:VEVENT',
-    `UID:${ev.id}@jokesandtonic.de`, `DTSTAMP:${utc(Date.now())}`,
+    'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Jokes & Tonic//Tickets//DE', `METHOD:${cancel ? 'CANCEL' : 'PUBLISH'}`, 'BEGIN:VEVENT',
+    `UID:${ev.id}@jokesandtonic.de`, `SEQUENCE:${ev.ics_seq || 0}`, `DTSTAMP:${utc(Date.now())}`, ...(cancel ? ['STATUS:CANCELLED'] : []),
     `DTSTART:${utc(ev.start_utc)}`, `DTEND:${utc(new Date(ev.start_utc).getTime() + 2 * 3600e3)}`,
-    `SUMMARY:${esc(`${config.event.name} – ${config.event.subtitle}`)}`,
-    `LOCATION:${esc(`${config.event.venue}, ${config.event.address}`)}`,
+    `SUMMARY:${esc(`${cancel ? 'Abgesagt: ' : ''}${config.event.name} – ${config.event.subtitle}`)}`,
+    `LOCATION:${esc(venueOf(ev))}`,
     `DESCRIPTION:${esc(`Einlass ${ev.doors} Uhr, Beginn ${ev.start} Uhr.`)}`,
     'END:VEVENT', 'END:VCALENDAR', '',
   ].join('\r\n'));
@@ -62,7 +65,7 @@ function ticketMailHtml(order, { inline = true } = {}) {
 <img class="qr" src="${qrSrc(t.id)}" width="240" height="240" alt="QR-Code Ticket ${i + 1} von ${n}">
 <div class="code">${t.id}</div>${t.type === 'reduced' ? '\n<p class="warn" style="margin:8px 0 0">Ermäßigt: Bitte Studierendenausweis beim Einlass vorzeigen.</p>' : ''}</div>`).join('\n');
   return layout(`Deine Tickets für ${dateLong(ev.date)}`, `<p>Hallo ${escapeHtml(order.name)},<br>danke für deine Bestellung bei Jokes &amp; Tonic – ${escapeHtml(config.event.subtitle)}! Hier sind deine ${n === 1 ? 'Ticket' : `${n} Tickets`}.</p>
-<div class="box"><strong style="font-size:17px">${dateLong(ev.date)}</strong><br>Einlass ${ev.doors} Uhr · Beginn ${ev.start} Uhr<br>${escapeHtml(config.event.venue)}, ${escapeHtml(config.event.address)}</div>
+<div class="box"><strong style="font-size:17px">${dateLong(ev.date)}</strong><br>Einlass ${ev.doors} Uhr · Beginn ${ev.start} Uhr<br>${escapeHtml(venueOf(ev))}</div>
 <p>Zeig die QR-Codes am Einlass auf dem Handy oder ausgedruckt. Jeder Code gilt einmal. Deine Tickets und die AGB hängen als PDF an dieser Mail.</p>
 ${tickets}
 <p class="small" style="padding-top:16px;border-top:1px dashed #5b3a8c">${lines}<br>Bestellung ${escapeHtml(orderNo(order.id))} · Summe ${euro(order.total_cents)}${order.discount_cents ? ` (Newsletter-Rabatt −${euro(order.discount_cents)})` : ''}<br>${escapeHtml(taxNote(order.total_cents))}</p>
@@ -76,7 +79,7 @@ function ticketMailText(order) {
     `Hallo ${order.name},`, '',
     `danke für deine Bestellung bei Jokes & Tonic – ${config.event.subtitle}!`, '',
     `${dateLong(ev.date)}, Einlass ${ev.doors} Uhr, Beginn ${ev.start} Uhr`,
-    `${config.event.venue}, ${config.event.address}`, '',
+    venueOf(ev), '',
     ...orderLines(order.tickets).map((l) => `${l.qty} × ${l.label}: ${euro(l.cents)}`),
     `${order.tickets.length} Ticket(s) bzw. QR-Code(s), Summe ${euro(order.total_cents)}${order.discount_cents ? ` (Newsletter-Rabatt −${euro(order.discount_cents)})` : ''}.`,
     taxNote(order.total_cents),
@@ -158,6 +161,64 @@ async function sendTickets(order, { subjectPrefix = '' } = {}) {
     to: order.email, toName: order.name, tag: 'tickets',
     subject: `${subjectPrefix}Deine Tickets: Jokes & Tonic am ${dateLong(order.event.date)}`,
     text: ticketMailText(order), html: ticketMailHtml(order, { inline }), attachments,
+  });
+}
+
+const eventBox = (ev) => `<div class="box"><strong style="font-size:17px">${dateLong(ev.date)}</strong><br>Einlass ${ev.doors} Uhr · Beginn ${ev.start} Uhr<br>${escapeHtml(venueOf(ev))}</div>`;
+const eventLine = (ev) => `${dateLong(ev.date)}, Einlass ${ev.doors} Uhr, Beginn ${ev.start} Uhr, ${venueOf(ev)}`;
+
+/** Mail bei Verschiebung: neues Datum, aktualisierte Tickets und Kalendereintrag, Hinweis auf Erstattung (AGB Ziffer 9). */
+async function sendEventMoved(order, before) {
+  const ev = order.event;
+  const n = order.tickets.length;
+  const dayChanged = before.date !== ev.date;
+  const what = dayChanged ? `vom ${dateLong(before.date)} auf ${dateLong(ev.date)} verlegt` : `am ${dateLong(ev.date)} beginnt zu einer anderen Uhrzeit`;
+  const refund = order.total_cents > 0
+    ? `Passt dir der neue Termin nicht? Dann erstatten wir dir den gezahlten Ticketpreis von ${euro(order.total_cents)}. Schreib dafür bis zum Beginn des neuen Termins (${dateLong(ev.date)}, ${ev.start} Uhr) an ${config.mail.replyTo} und nenn deine Bestellnummer ${orderNo(order.id)} (AGB Ziffer 9).`
+    : null;
+  const url = `${config.baseUrl}/bestellung/${order.id}`;
+  const html = layout('Neuer Termin für deine Tickets', `<p>Hallo ${escapeHtml(order.name)},<br>die Show von Jokes &amp; Tonic ${dayChanged ? `wird ${escapeHtml(what)}` : 'bekommt eine neue Uhrzeit'}. Das ist der neue Termin:</p>
+${eventBox(ev)}
+<p>Deine ${n === 1 ? 'Ticket gilt' : `${n} Tickets gelten`} unverändert für den neuen Termin, die QR-Codes bleiben gültig. Im Anhang findest du deine Tickets mit dem neuen Datum und einen aktualisierten Kalendereintrag.</p>
+${refund ? `<p>${escapeHtml(refund).replace(escapeHtml(config.mail.replyTo), `<a href="mailto:${config.mail.replyTo}">${config.mail.replyTo}</a>`)}</p>` : ''}
+<p><a href="${url}">Tickets online ansehen</a></p>
+<p class="small">Bestellung ${escapeHtml(orderNo(order.id))} · ${n} ${n === 1 ? 'Ticket' : 'Tickets'}</p>`);
+  const text = [
+    `Hallo ${order.name},`, '', `die Show von Jokes & Tonic ${dayChanged ? `wird ${what}` : 'bekommt eine neue Uhrzeit'}.`, '',
+    `Neuer Termin: ${eventLine(ev)}`, '',
+    `Deine ${n === 1 ? 'Ticket gilt' : `${n} Tickets gelten`} unverändert für den neuen Termin, die QR-Codes bleiben gültig. Im Anhang findest du deine Tickets mit dem neuen Datum und einen aktualisierten Kalendereintrag.`, '',
+    ...(refund ? [refund, ''] : []), 'Tickets online ansehen:', url, `Bestellung ${orderNo(order.id)}`, '',
+    organizerLine(), contactLine(), '', legalText(),
+  ].join('\n');
+  return deliver({
+    to: order.email, toName: order.name, tag: 'verlegung',
+    subject: `Neuer Termin: Jokes & Tonic am ${dateLong(ev.date)}`, text, html,
+    attachments: [{ filename: 'tickets.pdf', content: await ticketsPdf(order) }, { filename: 'jokes-and-tonic.ics', content: eventIcs(ev) }],
+  });
+}
+
+/** Mail bei Absage: Erstattung läuft automatisch, QR-Codes gelten nicht mehr. */
+function sendEventCancelled(order) {
+  const ev = order.event;
+  const paid = order.provider === 'stripe' && order.total_cents > 0;
+  const money = paid
+    ? `Den vollen Ticketpreis von ${euro(order.total_cents)} erstatten wir dir automatisch über Stripe auf das Zahlungsmittel, mit dem du bezahlt hast. Je nach Bank dauert das einige Werktage. Du musst dafür nichts tun.`
+    : null;
+  const html = layout('Show abgesagt', `<p>Hallo ${escapeHtml(order.name)},<br>leider müssen wir die Show von Jokes &amp; Tonic am ${dateLong(ev.date)} absagen. Das tut uns sehr leid.</p>
+${eventBox(ev)}
+${money ? `<p>${escapeHtml(money)}</p>` : ''}
+<p>Deine QR-Codes für diesen Termin sind damit ungültig. Die nächsten Termine findest du auf <a href="${config.baseUrl}">${escapeHtml(siteHost())}</a>.</p>
+<p class="small">Bestellung ${escapeHtml(orderNo(order.id))}</p>`);
+  const text = [
+    `Hallo ${order.name},`, '', `leider müssen wir die Show von Jokes & Tonic am ${dateLong(ev.date)} absagen. Das tut uns sehr leid.`, '',
+    `Abgesagt: ${eventLine(ev)}`, '', ...(money ? [money, ''] : []),
+    'Deine QR-Codes für diesen Termin sind damit ungültig. Die nächsten Termine findest du hier:', config.baseUrl, `Bestellung ${orderNo(order.id)}`, '',
+    organizerLine(), contactLine(), '', legalText(),
+  ].join('\n');
+  return deliver({
+    to: order.email, toName: order.name, tag: 'absage',
+    subject: `Abgesagt: Jokes & Tonic am ${dateLong(ev.date)}`, text, html,
+    attachments: [{ filename: 'jokes-and-tonic.ics', content: eventIcs(ev, { cancel: true }) }],
   });
 }
 
@@ -277,4 +338,5 @@ async function brevoDiagnosis() {
   return checks;
 }
 
-module.exports = { SAMPLE_TICKET, sendTestMail, eventIcs, discountRulesText, sendTickets, sendDiscountCode, startDoubleOptIn, addToNewsletter, newsletterEmails, brevoDiagnosis, brevoErrors, deliver, qrPng, qrPayload, ticketMailHtml };
+module.exports = {
+  sendEventMoved, sendEventCancelled, SAMPLE_TICKET, sendTestMail, eventIcs, discountRulesText, sendTickets, sendDiscountCode, startDoubleOptIn, addToNewsletter, newsletterEmails, brevoDiagnosis, brevoErrors, deliver, qrPng, qrPayload, ticketMailHtml };

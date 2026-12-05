@@ -67,7 +67,7 @@
           <h2>Tickets</h2>
           <p class="muted">Termin und Tickets auswählen, fertig. Deine Tickets kommen direkt per E-Mail, mit einem QR-Code pro Person. Jeder Termin ist einzeln buchbar.</p>
         </div>
-        <p class="date-list" id="date-list"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/></svg><b>Termine 2027</b><span id="date-list-items">07.01. · 11.02. · 04.03. · 01.04. · 13.05. · 03.06.</span><span class="muted">jeweils Do, Einlass 18:30, Beginn 19:30</span></p>
+        <p class="date-list" id="date-list"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/></svg><b id="date-list-title">Termine</b><span id="date-list-items">werden geladen …</span><span class="muted" id="date-list-meta"></span></p>
         <p class="notice" id="test-mode" hidden>Testbetrieb: Hier wird gerade die Bezahlung getestet. Tickets aus diesem Test gelten nicht für die Show.</p>
         <p class="notice" id="cancel-msg" hidden></p>
         <form class="ticket-grid" id="checkout" novalidate>
@@ -79,6 +79,7 @@
             <div class="capacity" id="capacity" hidden>
               <p id="cap-text"></p>
               <div class="bar"><i id="cap-bar" style="width:0"></i></div>
+              <p id="ev-note" class="ev-note" hidden></p>
             </div>
             <div class="types" id="types"></div>
             <p class="box-office" id="box-office"></p>
@@ -120,7 +121,7 @@
     <section id="show" class="show">
       <div class="wrap">
         <div class="show-grid">
-          <h2 class="show-title"><span>Ungefiltert</span><span class="o">lustig.</span></h2>
+          <h2 class="show-title"><span>Ungefiltert</span> <span class="o">lustig.</span></h2>
           <figure class="show-photo">
             <img src="img/helene-show.jpg" alt="Helene von Troja vor einer bunten Wand" loading="lazy">
             <figcaption class="sticker"><small>Eure Gastgeberin</small>Helene<br>von Troja</figcaption>
@@ -132,7 +133,7 @@
               <p><b>Wer spielt wann?</b> Das Line-up gibt's kurz vorher auf Instagram und SPOTIFIND.</p>
               <div class="lineup-btns">
                 <a class="btn ig" id="lineup-ig" href="https://www.instagram.com/helenevontroja_" target="_blank" rel="noopener"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect width="20" height="20" x="2" y="2" rx="5" ry="5"/><path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"/><line x1="17.5" x2="17.51" y1="6.5" y2="6.5"/></svg>Instagram</a>
-                <a class="btn ig" id="lineup-spotifind" href="#" target="_blank" rel="noopener"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/></svg>SPOTIFIND</a>
+                <a class="btn ig" id="lineup-spotifind" href="https://spotifind.de/jokes-tonic-paderborn" target="_blank" rel="noopener"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/></svg>SPOTIFIND</a>
               </div>
             </div>
           </div>
@@ -162,8 +163,8 @@
         <details><summary>Wie bekomme ich mein Ticket?</summary><p>Direkt nach der Zahlung per E-Mail, mit einem QR-Code pro Ticket. Zeig den Code am Einlass auf dem Handy oder ausgedruckt.</p></details>
         <details><summary>Kann ich mein Ticket weitergeben?</summary><p>Ja. Die Tickets sind nicht personalisiert. Jeder QR-Code gilt genau einmal, also gib ihn nur an eine Person weiter.</p></details>
         <details><summary>Kann ich mein Ticket zurückgeben?</summary><p>Nein, du kannst dein Ticket aber an Freund:innen weitergeben. Wird die Show abgesagt oder verlegt, bekommst du auf Wunsch dein Geld zurück.</p></details>
-        <details><summary>Wer bekommt den ermäßigten Preis?</summary><p>Studierende, solange die 15 ermäßigten Tickets pro Abend reichen. Bitte zeig deinen Studierendenausweis beim Einlass vor, sonst zahlst du die Differenz zum Normalpreis nach.</p></details>
-        <details><summary>Wann sind die nächsten Shows?</summary><p>Einmal im Monat, donnerstags: 07.01., 11.02., 04.03., 01.04., 13.05. und 03.06.2027. Einlass 18:30, Beginn 19:30. Jeder Termin ist einzeln buchbar.</p></details>
+        <details><summary>Wer bekommt den ermäßigten Preis?</summary><p>Studierende, solange das Kontingent ermäßigter Tickets für den Abend reicht. Bitte zeig deinen Studierendenausweis beim Einlass vor, sonst zahlst du die Differenz zum Normalpreis nach.</p></details>
+        <details><summary>Wann sind die nächsten Shows?</summary><p id="faq-dates">Alle Termine stehen oben bei den Tickets. Jeder Termin ist einzeln buchbar.</p></details>
         <details><summary>Gibt es ein Mindestalter?</summary><p>Ja, die Show ist ab 18.</p></details>
         <details><summary>Darf ich fotografieren oder filmen?</summary><p>Fotos sind erlaubt, Filmen nicht. So bleibt der Abend ungefiltert.</p></details>
         <details><summary>Wie bekomme ich den Newsletter-Rabatt?</summary><p id="faq-discount">Melde dich unten zum Newsletter an und bestätige die Mail. Danach bekommst du einen persönlichen Code über 20 % für bis zu 2 Normal- oder Ermäßigt-Tickets pro Bestellung. Er gilt einmal und lässt sich nicht mit Early Bird oder dem Rudelticket kombinieren.</p></details>

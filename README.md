@@ -1,6 +1,6 @@
 # Jokes & Tonic – Ticketseite
 
-Ticketverkauf für **Jokes & Tonic – Paderborn unfiltered** (KamPBar, einmal im Monat donnerstags, Termine 2027: 07.01., 11.02., 04.03., 01.04., 13.05., 03.06.).
+Ticketverkauf für **Jokes & Tonic – Paderborn unfiltered** (KamPBar, einmal im Monat donnerstags). Die Termine pflegt die Veranstalterin selbst im Admin.
 
 **Stand:** Bezahlt wird über **Stripe Checkout**. Lokal läuft stattdessen eine Testzahlung. Der Weg zum Livegang auf jokesandtonic.de steht in [`DEPLOY.md`](DEPLOY.md).
 
@@ -8,18 +8,18 @@ Ticketverkauf für **Jokes & Tonic – Paderborn unfiltered** (KamPBar, einmal i
 
 | Bereich | Adresse | Funktion |
 |---|---|---|
-| Startseite | `/` | Termine (nächste 6), Ticketarten, Restplätze, ausverkauft-Anzeige, Bestellung |
+| Startseite | `/` | Kommende Termine aus der Datenbank (ohne Entwürfe), Ticketarten, Restplätze, ausverkauft-Anzeige, Bestellung |
 | Testzahlung | `/pay/mock/…` | nur lokal: simuliert eine erfolgreiche oder abgebrochene Zahlung |
 | Bestellung | `/bestellung/<id>` | Tickets mit QR-Codes und PDF (Link steht auch in der Mail) |
 | Einlass | `/scan` | Handy-Kamera scannt QR, zeigt **Gültig / Schon benutzt / Storniert / Falscher Tag / Ungültig**, Abendkasse-Zähler (+/–), „Einlass schließen“ mit Abschlussübersicht |
-| Admin | `/admin` | Übersicht und Abschluss pro Termin, Bestellungen mit Suche, PDF, Testmail, Mail erneut senden, Erstatten, Gästeliste/Freitickets, CSV-Export |
+| Admin | `/admin` | Termine anlegen, ändern, verschieben (mit Mail an alle Käufer:innen), absagen (mit Stripe-Erstattung und Mail), löschen; Protokoll aller Änderungen; Übersicht und Abschluss pro Termin, Bestellungen mit Suche, PDF, Testmail, Mail erneut senden, Erstatten, Gästeliste/Freitickets, CSV-Export |
 | Rechtliches | `/impressum`, `/agb`, `/datenschutz` | Impressum, AGB und Datenschutzerklärung |
 
 Weitere Details:
 
 - **60 Plätze pro Abend.** Online, Gästeliste und Abendkasse (Zähler im Scanner) zählen zusammen. Überverkauf ist ausgeschlossen.
 - **Reservierung:** Während der Zahlung sind die Plätze rund 30 Minuten reserviert (Minimum von Stripe). Bei Abbruch werden sie sofort frei.
-- **Preise pro Termin:** Early Bird 16,99 € (die ersten 15), Ermäßigt 19,99 € (max. 15, Studierendenausweis), Normal 23,00 €, Rudelticket 80,00 € für 4 Personen. Abendkasse 25,00 € (nur Info). Alles in `src/config.js`.
+- **Preise (für alle Termine gleich):** Early Bird 16,99 € (Kontingent pro Termin, Vorgabe 15), Ermäßigt 19,99 € (Kontingent pro Termin, Vorgabe 15, Studierendenausweis), Normal 23,00 €, Rudelticket 80,00 € für 4 Personen. Abendkasse 25,00 € (nur Info). Alles in `src/config.js`.
 - **Rudelticket:** belegt 4 Plätze im Kontingent von 60, erzeugt 4 QR-Codes (einer pro Person), nur buchbar, solange 4 Plätze frei sind, nicht mit Rabattcode kombinierbar. Belege zeigen „1 × Rudelticket (4 Personen)“ mit USt.
 - **Ermäßigt:** Der Scanner zeigt beim Einlass „Studierendenausweis prüfen!“.
 - **Umsatzsteuer:** Belege und Ticket-Mail zeigen „inkl. 7 % USt.“ mit Betrag (`vatRate` in `src/config.js`).
@@ -49,7 +49,8 @@ npm test
 
 ## Einstellungen
 
-- **Preise, Ticketarten, Termine, Ausfälle, Umsatzsteuer, Rabatt-Regeln:** in [`src/config.js`](src/config.js).
+- **Termine** (Datum, Uhrzeiten, Ort, Kapazität, Kontingente, Status, Notiz): im Admin unter „Termine verwalten“. `config.events` füllt nur eine leere Datenbank beim ersten Start.
+- **Preise, Ticketarten, Vorgaben für neue Termine, Umsatzsteuer, Rabatt-Regeln:** in [`src/config.js`](src/config.js).
 - **SPOTIFIND-/Instagram-Link, Newsletter-Modus:** in [`public/site-config.js`](public/site-config.js).
 - **Geheimnisse (Passwörter, Mail, Zahlungs-Keys):** in `.env`, Vorlage ist [`.env.example`](.env.example).
 
@@ -66,7 +67,8 @@ Siehe [`DEPLOY.md`](DEPLOY.md): Render, Stripe, DNS, Brevo, Testkauf und Umstell
 
 ```
 server.js           Express-Server, alle Routen
-src/config.js       Event, Termine, Preise, Veranstalterin
+src/config.js       Event, Vorgaben, Preise, Veranstalterin
+src/events.js       Terminverwaltung (anlegen, verschieben, absagen, Protokoll)
 src/db.js           SQLite-Datenbank (node:sqlite, keine Zusatzsoftware)
 src/store.js        Bestellungen, Kontingent, Einlass
 src/cleanup.js      Tägliche Bereinigung (Löschfristen)
