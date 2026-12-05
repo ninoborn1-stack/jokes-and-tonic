@@ -51,7 +51,8 @@ In Brevo unter **Absender, Domains** die Domain `jokesandtonic.de` hinzufügen. 
 - **Vorlage der Bestätigungsmail:** muss aktiv sein und in ihren Einstellungen das Tag `optin` haben. Der Button-Link ist `{{ params.DOIurl }}`, damit er danach zur Seite mit dem Rabattcode führt.
 - **Newsletter prüfen:** `/admin` → **Brevo-Diagnose** zeigt Liste, Vorlage und die letzten Fehler von Brevo. In der Render-Shell löst `npm run newsletter-test -- name@example.com` eine Anmeldung aus und zeigt die Antwort von Brevo.
 - **Rabattcode:** Der Bestätigungslink öffnet `/newsletter/bestaetigt/<Token>`. Diese Seite erzeugt den Code und verschickt ihn per Mail, ein Brevo-Webhook ist nicht nötig. Lehnt Brevo das Double-Opt-in ab oder ist die Adresse schon angemeldet, verschickt der Server die Bestätigungsmail selbst.
-- **QR-Codes in der Mail** lädt das Mailprogramm von `BASE_URL`, weil Brevo keine per CID eingebetteten Bilder unterstützt. Deshalb muss `BASE_URL` erreichbar sein. Zusätzlich hängen sie als PNG und im PDF an.
+- **Antwortadresse:** `REPLY_TO` (Standard `trojanski@jokesandtonic.de`) gilt für alle Mails vom Server und steht als Kontakt in den Mails. Für einen Wechsel, z. B. auf `kontakt@jokesandtonic.de`, nur die Variable bei Render ändern. Kampagnen und die Double-Opt-in-Vorlage stellst du in Brevo selbst um. Die Kontaktadresse in Impressum, AGB, Datenschutz und FAQ steht im Text der Seiten.
+- **QR-Codes in der Mail** lädt das Mailprogramm von `BASE_URL`, weil Brevo keine per CID eingebetteten Bilder unterstützt. Deshalb muss `BASE_URL` erreichbar sein. Zusätzlich stecken sie im Ticket-PDF. Anhänge der Ticket-Mail: Tickets, AGB und Kalendereintrag.
 - **Fehlgeschlagene Ticket-Mails** versucht der Server mit wachsendem Abstand bis zu zehnmal. Im Admin steht solange „Mail fehlt“.
 - Ohne Brevo werden keine Mails verschickt, Tickets gibt es dann nur auf der Bestellseite. **Vor dem Live-Verkauf muss Brevo laufen.**
 

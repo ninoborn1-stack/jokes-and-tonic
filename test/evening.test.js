@@ -73,7 +73,12 @@ test('Ticket-Mail über Brevo: Absender, QR-Codes, Codes im Text, Links, PDF und
   }
   assert.ok(!m.htmlContent.includes('data:image') && !m.htmlContent.includes('cid:'));
   assert.ok(m.htmlContent.includes(`/bestellung/${o.id}`) && m.htmlContent.includes(`<a href="${config.baseUrl}"`));
-  assert.deepEqual(m.attachment.map((a) => a.name), ['tickets.pdf', 'ticket-1.png', 'ticket-2.png', 'agb.pdf', 'jokes-and-tonic.ics']);
+  assert.deepEqual(m.attachment.map((a) => a.name), ['tickets.pdf', 'agb.pdf', 'jokes-and-tonic.ics']);
+  assert.equal(m.replyTo.email, 'trojanski@jokesandtonic.de');
+  assert.ok(m.textContent.length > 500 && m.textContent.includes('Einlass 18:30 Uhr'));
+  for (const img of m.htmlContent.match(/<img[^>]*>/g)) assert.match(img, /alt="[^"]+".*width="\d+" height="\d+"|width="\d+" height="\d+".*alt="[^"]+"/);
+  assert.ok(m.htmlContent.includes('alt="QR-Code Ticket 2 von 2"') && m.htmlContent.includes('alt="Jokes &amp; Tonic Logo"'));
+  assert.doesNotMatch(JSON.stringify(m), /gmail/i);
   const ics = Buffer.from(m.attachment.at(-1).content, 'base64').toString();
   assert.match(ics, /DTSTART:20270107T183000Z\r\n/);
   await post(`/pay/mock/${o.id}/confirm`, {}); // zweite Bestätigung: keine zweite Mail

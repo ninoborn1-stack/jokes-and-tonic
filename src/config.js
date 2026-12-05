@@ -84,7 +84,7 @@ module.exports = {
     street: 'Sonnenburger Straße 58a',
     city: '10437 Berlin',
     phone: '0151 46751233',
-    email: 'comedyhelenevontroja@gmail.com',
+    email: env.REPLY_TO || 'trojanski@jokesandtonic.de',
     taxNumber: '31/564/03441', // Steuernummer (Finanzamt)
   },
 
@@ -126,9 +126,10 @@ module.exports = {
   },
   mail: {
     fromName: 'Jokes & Tonic',
-    // ⚠ Absenderadresse muss in Brevo bestätigt sein, am besten eine Adresse der eigenen Domain
-    fromEmail: env.MAIL_FROM_EMAIL || 'comedyhelenevontroja@gmail.com',
-    replyTo: 'comedyhelenevontroja@gmail.com',
+    // Absenderadresse muss in Brevo bestätigt sein
+    fromEmail: env.MAIL_FROM_EMAIL || 'tickets@jokesandtonic.de',
+    // Antworten auf alle Mails. Eine Adresse der eigenen Domain, eine Freemail-Adresse wertet Spamfilter ab.
+    replyTo: env.REPLY_TO || 'trojanski@jokesandtonic.de',
   },
 
   isProduction,

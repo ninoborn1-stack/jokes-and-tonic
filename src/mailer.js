@@ -13,11 +13,27 @@ const BREVO_API = 'https://api.brevo.com/v3';
 
 // Kopf und Fuß aller Mails führen zur Startseite.
 const siteHost = () => config.baseUrl.replace(/^https?:\/\//, '');
-const mailHead = () => `<tr><td style="padding:28px 24px 8px;text-align:center">
-      <a href="${config.baseUrl}" style="color:#e879f9;text-decoration:none;font-size:30px;font-weight:800;letter-spacing:1px"><img src="${config.baseUrl}/img/logos/jokes-tonic-mail.png" width="260" alt="JOKES &amp; TONIC" style="display:block;margin:0 auto;border:0;max-width:100%;height:auto"></a>
-    </td></tr>`;
-const mailFoot = () => `<a href="${config.baseUrl}" style="color:#e879f9">${escapeHtml(siteHost())}</a><br>${legalLinks().map((l) => `<a href="${l.url}" style="color:#c4b5fd">${l.label}</a>`).join(' · ')}`;
-const contactLine = () => `Fragen: ${config.organizer.email}, Telefon ${config.organizer.phone}`;
+const mailFoot = () => `<p class="small"><a href="${config.baseUrl}">${escapeHtml(siteHost())}</a><br>${legalLinks().map((l) => `<a href="${l.url}">${l.label}</a>`).join(' · ')}</p>`;
+
+/**
+ * Gerüst aller Mails. Farben stehen direkt an den Elementen, damit die Mail auch ohne <style> lesbar bleibt
+ * (manche Apps entfernen es). Alles Übrige steht einmal im Kopf, das hält das HTML schlank.
+ */
+function layout(title, inner) {
+  return `<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)}</title>
+<style>body{margin:0}td{font-family:Helvetica,Arial,sans-serif;font-size:15px;line-height:1.55}p{margin:0 0 14px}a{color:#e879f9}
+.box{margin:0 0 16px;padding:14px;border-radius:12px;background:#1f1036}.small{font-size:13px;color:#c4b5fd}.ticket{padding:20px 0;border-top:1px dashed #5b3a8c}
+.qr{display:block;margin:10px auto;background:#fff;border-radius:12px}.code{font-family:monospace;font-size:12px;color:#a78bfa}.warn{color:#fbbf24}
+.btn{display:inline-block;background:#e879f9;color:#160818;text-decoration:none;font-weight:700;padding:12px 22px;border-radius:999px}
+.dc{margin:18px 0;padding:16px;border:2px dashed #e879f9;border-radius:12px;font-family:monospace;font-size:28px;letter-spacing:3px}</style></head>
+<body bgcolor="#0b0612" style="margin:0;background:#0b0612"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" bgcolor="#0b0612"><tr><td align="center" style="padding:24px 12px">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" bgcolor="#150b24" style="max-width:520px;background:#150b24;border:1px solid #3b2066;border-radius:16px;color:#f5f3ff">
+<tr><td align="center" style="padding:28px 24px 8px"><a href="${config.baseUrl}"><img src="${config.baseUrl}/img/logos/jokes-tonic-mail.png" width="260" height="105" alt="Jokes &amp; Tonic Logo" style="display:block;border:0;max-width:100%;height:auto"></a></td></tr>
+<tr><td align="center" style="padding:12px 24px 24px;color:#f5f3ff">${inner}
+<p class="small">${escapeHtml(organizerLine())}<br>${escapeHtml(contactLine())}</p>${mailFoot()}</td></tr>
+</table></td></tr></table></body></html>`;
+}
+const contactLine = () => `Fragen: ${config.mail.replyTo}, Telefon ${config.organizer.phone}`;
 const legalText = () => legalLinks().map((l) => `${l.label}: ${l.url}`).join('\n');
 
 /** Kalendereintrag (.ics) für den Abend. Das Ende ist geschätzt: zwei Stunden nach Beginn. */
@@ -38,43 +54,20 @@ function eventIcs(ev) {
 function ticketMailHtml(order, { inline = true } = {}) {
   const qrSrc = (id) => (inline ? `cid:qr-${id}` : `${config.baseUrl}/qr/${id}.png`);
   const ev = order.event;
-  const orderUrl = `${config.baseUrl}/bestellung/${order.id}`;
+  const n = order.tickets.length;
   const labels = ticketLabels(order.tickets);
   const lines = orderLines(order.tickets).map((l) => `${l.qty} × ${escapeHtml(l.label)}: ${euro(l.cents)}`).join('<br>');
-  const rows = order.tickets.map((t, i) => `
-    <tr><td style="padding:24px 0;border-top:1px dashed #5b3a8c;text-align:center">
-      <div style="font-size:13px;color:#c4b5fd;letter-spacing:2px;text-transform:uppercase">Ticket ${i + 1} von ${order.tickets.length} · ${escapeHtml(labels[i])}</div>
-      <img src="${qrSrc(t.id)}" width="240" height="240" alt="QR-Code Ticket ${i + 1}" style="display:block;margin:12px auto;background:#fff;border-radius:12px">
-      <div style="font-family:monospace;font-size:12px;color:#a78bfa">${t.id}</div>
-      ${t.type === 'reduced' ? '<div style="margin-top:8px;font-size:13px;color:#fbbf24">Ermäßigt: Bitte Studierendenausweis beim Einlass vorzeigen.</div>' : ''}
-    </td></tr>`).join('');
-
-  return `<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0;background:#0b0612;color:#f5f3ff;font-family:Helvetica,Arial,sans-serif">
-  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#0b0612"><tr><td align="center" style="padding:24px 12px">
-  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:520px;background:#150b24;border:1px solid #3b2066;border-radius:16px">
-    ${mailHead()}
-    <tr><td style="padding:16px 24px;text-align:center;font-size:15px;line-height:1.5">
-      Hallo ${escapeHtml(order.name)},<br>danke für deine Bestellung! Hier sind deine Tickets.
-      <div style="margin:16px 0;padding:14px;border-radius:12px;background:#1f1036">
-        <strong style="font-size:17px">${dateLong(ev.date)}</strong><br>
-        Einlass ${ev.doors} Uhr · Beginn ${ev.start} Uhr<br>
-        ${escapeHtml(config.event.venue)}, ${escapeHtml(config.event.address)}
-      </div>
-      Zeig die QR-Codes am Einlass auf dem Handy oder ausgedruckt. Jeder Code gilt einmal. Als PDF hängen deine Tickets und die AGB an dieser Mail.
-    </td></tr>
-    <tr><td style="padding:0 24px"><table role="presentation" width="100%">${rows}</table></td></tr>
-    <tr><td style="padding:16px 24px 24px;font-size:13px;color:#c4b5fd;line-height:1.6;text-align:center">
-      ${lines}<br>
-      Bestellung ${escapeHtml(orderNo(order.id))} · Summe ${euro(order.total_cents)}${order.discount_cents ? ` (Newsletter-Rabatt −${euro(order.discount_cents)})` : ''}<br>
-      ${escapeHtml(taxNote(order.total_cents))}<br>
-      <a href="${orderUrl}" style="color:#e879f9">Tickets online ansehen</a><br><br>
-      Einlass ab 18 Jahren. Fotografieren ist erlaubt, Filmen nicht.<br>
-      Das Ticket ist übertragbar. Bei Nichterscheinen gibt es keine Erstattung.<br>
-      ${NO_WITHDRAWAL}<br>
-      ${escapeHtml(organizerLine())}<br>${escapeHtml(contactLine())}<br><br>
-      ${mailFoot()}
-    </td></tr>
-  </table></td></tr></table></body></html>`;
+  const tickets = order.tickets.map((t, i) => `<div class="ticket">
+<p class="small" style="margin:0">Ticket ${i + 1} von ${n} · ${escapeHtml(labels[i])}</p>
+<img class="qr" src="${qrSrc(t.id)}" width="240" height="240" alt="QR-Code Ticket ${i + 1} von ${n}">
+<div class="code">${t.id}</div>${t.type === 'reduced' ? '\n<p class="warn" style="margin:8px 0 0">Ermäßigt: Bitte Studierendenausweis beim Einlass vorzeigen.</p>' : ''}</div>`).join('\n');
+  return layout(`Deine Tickets für ${dateLong(ev.date)}`, `<p>Hallo ${escapeHtml(order.name)},<br>danke für deine Bestellung bei Jokes &amp; Tonic – ${escapeHtml(config.event.subtitle)}! Hier sind deine ${n === 1 ? 'Ticket' : `${n} Tickets`}.</p>
+<div class="box"><strong style="font-size:17px">${dateLong(ev.date)}</strong><br>Einlass ${ev.doors} Uhr · Beginn ${ev.start} Uhr<br>${escapeHtml(config.event.venue)}, ${escapeHtml(config.event.address)}</div>
+<p>Zeig die QR-Codes am Einlass auf dem Handy oder ausgedruckt. Jeder Code gilt einmal. Deine Tickets und die AGB hängen als PDF an dieser Mail.</p>
+${tickets}
+<p class="small" style="padding-top:16px;border-top:1px dashed #5b3a8c">${lines}<br>Bestellung ${escapeHtml(orderNo(order.id))} · Summe ${euro(order.total_cents)}${order.discount_cents ? ` (Newsletter-Rabatt −${euro(order.discount_cents)})` : ''}<br>${escapeHtml(taxNote(order.total_cents))}</p>
+<p><a href="${config.baseUrl}/bestellung/${order.id}">Tickets online ansehen</a></p>
+<p class="small">Einlass ab 18 Jahren. Fotografieren ist erlaubt, Filmen nicht.<br>Das Ticket ist übertragbar. Bei Nichterscheinen gibt es keine Erstattung.<br>${NO_WITHDRAWAL}</p>`);
 }
 
 function ticketMailText(order) {
@@ -155,11 +148,9 @@ async function deliver({ to, toName, subject, text, html, attachments = [], tag 
 
 async function sendTickets(order, { subjectPrefix = '' } = {}) {
   // Brevo unterstützt keine per CID eingebetteten Bilder. Dort lädt die Mail die QR-Codes über https,
-  // zusätzlich hängen sie als PNG und im PDF an. Die Outbox bettet sie wie gehabt ein.
+  // zusätzlich stecken sie im Ticket-PDF. Nur die Outbox (ohne Brevo) bettet sie als Bild ein.
   const inline = !config.brevo.apiKey;
-  const attachments = await Promise.all(order.tickets.map(async (t, i) => ({
-    filename: `ticket-${i + 1}.png`, content: await qrPng(t.id), ...(inline ? { cid: `qr-${t.id}` } : {}),
-  })));
+  const attachments = inline ? await Promise.all(order.tickets.map(async (t, i) => ({ filename: `ticket-${i + 1}.png`, content: await qrPng(t.id), cid: `qr-${t.id}` }))) : [];
   attachments.unshift({ filename: 'tickets.pdf', content: await ticketsPdf(order) });
   attachments.push({ filename: 'agb.pdf', content: await agbPdf() });
   attachments.push({ filename: 'jokes-and-tonic.ics', content: eventIcs(order.event) });
@@ -196,42 +187,26 @@ function sendDiscountCode({ email, code, percent }) {
   const types = dc.appliesTo.map((id) => config.ticketTypes.find((t) => t.id === id)?.label || id).join(' und ');
   const rules = discountRulesText(dc);
   const url = `${config.baseUrl}/#tickets`;
-  const html = `<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0;background:#0b0612;color:#f5f3ff;font-family:Helvetica,Arial,sans-serif">
-  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#0b0612"><tr><td align="center" style="padding:24px 12px">
-  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:520px;background:#150b24;border:1px solid #3b2066;border-radius:16px">
-    ${mailHead()}
-    <tr><td style="padding:16px 24px 28px;text-align:center;font-size:15px;line-height:1.55">
-      Schön, dass du dabei bist! Als Dankeschön bekommst du ${percent} % Rabatt auf deine nächste Bestellung.
-      <div style="margin:20px 0;padding:18px;border:2px dashed #e879f9;border-radius:12px;font-family:monospace;font-size:28px;letter-spacing:3px;color:#fff">${escapeHtml(code)}</div>
-      <div style="font-size:13px;color:#c4b5fd">${escapeHtml(rules)}<br>Einfach im Ticket-Checkout ins Feld „Rabattcode“ eintragen.</div>
-      <p style="margin:22px 0 0"><a href="${url}" style="display:inline-block;background:#e879f9;color:#160818;text-decoration:none;font-weight:700;padding:12px 22px;border-radius:999px">Tickets sichern</a></p>
-    </td></tr>
-    <tr><td style="padding:0 24px 24px;font-size:12px;color:#a78bfa;text-align:center">${escapeHtml(organizerLine())}<br><br>${mailFoot()}</td></tr>
-  </table></td></tr></table></body></html>`;
+  const html = layout(`Dein ${percent} %-Code`, `<p>Schön, dass du dabei bist! Als Dankeschön bekommst du ${percent} % Rabatt auf deine nächste Bestellung bei Jokes &amp; Tonic.</p>
+<div class="dc">${escapeHtml(code)}</div>
+<p class="small">${escapeHtml(rules)}<br>Einfach im Ticket-Checkout ins Feld „Rabattcode“ eintragen.</p>
+<p><a class="btn" href="${url}" style="color:#160818">Tickets sichern</a></p>`);
   const text = [
     'Schön, dass du dabei bist!', '',
     `Dein persönlicher Code für ${percent} % Rabatt: ${code}`, rules,
-    'Einfach im Ticket-Checkout ins Feld „Rabattcode“ eintragen:', url, '', organizerLine(), legalText(),
+    'Einfach im Ticket-Checkout ins Feld „Rabattcode“ eintragen:', url, '', organizerLine(), contactLine(), '', legalText(),
   ].join('\n');
   return deliver({ to: email, tag: 'rabattcode', subject: `Dein ${percent} %-Code für Jokes & Tonic`, text, html });
 }
 
 /** Eigene Bestätigungsmail. Der Link führt direkt auf die Seite mit dem Rabattcode. */
 function sendConfirmLink(email, confirmUrl) {
-  const html = `<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:0;background:#0b0612;color:#f5f3ff;font-family:Helvetica,Arial,sans-serif">
-  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#0b0612"><tr><td align="center" style="padding:24px 12px">
-  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:520px;background:#150b24;border:1px solid #3b2066;border-radius:16px">
-    ${mailHead()}
-    <tr><td style="padding:16px 24px 28px;text-align:center;font-size:15px;line-height:1.55">
-      Bitte bestätige, dass du den Newsletter von Jokes &amp; Tonic bekommen möchtest.
-      <p style="margin:22px 0"><a href="${confirmUrl}" style="display:inline-block;background:#e879f9;color:#160818;text-decoration:none;font-weight:700;padding:12px 22px;border-radius:999px">Anmeldung bestätigen</a></p>
-      <div style="font-size:13px;color:#c4b5fd">Du hast dich nicht angemeldet? Dann ignorier diese Mail einfach.</div>
-    </td></tr>
-    <tr><td style="padding:0 24px 24px;font-size:12px;color:#a78bfa;text-align:center">${escapeHtml(organizerLine())}<br><br>${mailFoot()}</td></tr>
-  </table></td></tr></table></body></html>`;
+  const html = layout('Newsletter-Anmeldung bestätigen', `<p>Bitte bestätige, dass du den Newsletter von Jokes &amp; Tonic bekommen möchtest. Darin erfährst du etwa einmal im Monat, wann der Vorverkauf startet und wer auf der Bühne steht.</p>
+<p><a class="btn" href="${confirmUrl}" style="color:#160818">Anmeldung bestätigen</a></p>
+<p class="small">Du hast dich nicht angemeldet? Dann ignorier diese Mail einfach, wir schreiben dir dann nicht.</p>`);
   const text = [
-    'Bitte bestätige, dass du den Newsletter von Jokes & Tonic bekommen möchtest:', confirmUrl, '',
-    'Du hast dich nicht angemeldet? Dann ignorier diese Mail einfach.', '', organizerLine(), legalText(),
+    'Bitte bestätige, dass du den Newsletter von Jokes & Tonic bekommen möchtest. Darin erfährst du etwa einmal im Monat, wann der Vorverkauf startet und wer auf der Bühne steht.', '', 'Anmeldung bestätigen:', confirmUrl, '',
+    'Du hast dich nicht angemeldet? Dann ignorier diese Mail einfach, wir schreiben dir dann nicht.', '', organizerLine(), contactLine(), '', legalText(),
   ].join('\n');
   return deliver({ to: email, tag: 'newsletter-optin', subject: 'Bitte bestätige deine Newsletter-Anmeldung', text, html });
 }

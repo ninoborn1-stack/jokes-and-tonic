@@ -26,6 +26,8 @@ services:
         value: stripe
       - key: MAIL_FROM_EMAIL
         value: tickets@jokesandtonic.de
+      - key: REPLY_TO
+        value: trojanski@jokesandtonic.de
       - key: SESSION_SECRET
         generateValue: true
       - key: ADMIN_PASSWORD
