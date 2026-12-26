@@ -90,7 +90,6 @@ module.exports = {
   links: {
     bar: 'https://www.instagram.com/diekampbar',
     helene: 'https://www.instagram.com/helenevontroja_',
-    spotifind: 'https://spotifind.de/jokes-tonic-paderborn',
   },
 
   // Zahlungsanbieter: 'stripe' oder nur lokal 'mock' (Testzahlung). In Produktion gibt es keinen Standardwert,

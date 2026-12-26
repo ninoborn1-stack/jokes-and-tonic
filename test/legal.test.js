@@ -27,7 +27,7 @@ test('Rechtstexte sind fertig: keine Platzhalter, Stand-Datum, aktuelle Gesetze'
   }
 });
 
-test('Kein Gmail mehr, Datenschutz trennt Besucher und Team, SPOTIFIND verlinkt', () => {
+test('Kein Gmail mehr, Datenschutz trennt Besucher und Team, Line-up nur über Instagram', () => {
   for (const f of pages.concat(['site-config.js', 'app.js'])) assert.doesNotMatch(read(f), /gmail|googlemail/i, f);
   const ds = read('datenschutz.html');
   assert.doesNotMatch(ds, /<h3>Google/);
@@ -35,7 +35,8 @@ test('Kein Gmail mehr, Datenschutz trennt Besucher und Team, SPOTIFIND verlinkt'
   assert.match(ds, /Externe Links/);
   assert.match(ds, /IP-Adressen im Arbeitsspeicher/);
   const idx = read('index.html');
-  assert.match(idx, /id="lineup-spotifind" href="https:\/\/spotifind\.de\/jokes-tonic-paderborn" target="_blank" rel="noopener"/);
+  assert.match(idx, /id="lineup-ig" href="https:\/\/www\.instagram\.com\//);
+  for (const f of ['index.html', 'datenschutz.html', 'app.js', 'site-config.js']) assert.doesNotMatch(read(f), /spotifind/i, f);
   assert.match(idx, /<span>Ungefiltert<\/span> <span class="o">lustig\.<\/span>/);
   assert.doesNotMatch(idx, /13\.05\./, 'keine festen Termine im Text');
 });

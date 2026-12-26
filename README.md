@@ -51,7 +51,7 @@ npm test
 
 - **Termine** (Datum, Uhrzeiten, Ort, Kapazität, Kontingente, Status, Notiz): im Admin unter „Termine verwalten“. `config.events` füllt nur eine leere Datenbank beim ersten Start.
 - **Preise, Ticketarten, Vorgaben für neue Termine, Umsatzsteuer, Rabatt-Regeln:** in [`src/config.js`](src/config.js).
-- **SPOTIFIND-/Instagram-Link, Newsletter-Modus:** in [`public/site-config.js`](public/site-config.js).
+- **Instagram-Link, Newsletter-Modus:** in [`public/site-config.js`](public/site-config.js).
 - **Geheimnisse (Passwörter, Mail, Zahlungs-Keys):** in `.env`, Vorlage ist [`.env.example`](.env.example).
 
 ## Online stellen

@@ -348,15 +348,9 @@
   $('#discount-code').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); applyCode(false); } });
   $('#discount-code').addEventListener('input', () => { if (discount) { discount = null; codeMsg(''); renderSummary(); } });
 
-  // ---------- Line-up-Links (aus site-config.js) ----------
+  // ---------- Line-up-Link (aus site-config.js) ----------
   const cfg = window.JT_CONFIG || {};
   if (cfg.instagramUrl) $('#lineup-ig').href = cfg.instagramUrl;
-  const sf = $('#lineup-spotifind');
-  if (cfg.spotifindUrl) sf.href = cfg.spotifindUrl;
-  else {
-    sf.removeAttribute('href'); sf.setAttribute('aria-disabled', 'true');
-    sf.insertAdjacentHTML('beforeend', ' <span class="soon">Link folgt</span>');
-  }
 
   // ---------- Newsletter ----------
   // Anmeldung läuft über den eigenen Server (/api/newsletter), der Brevo samt Double-Opt-in anspricht.

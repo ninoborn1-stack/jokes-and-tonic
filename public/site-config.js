@@ -1,6 +1,5 @@
 // Einstellungen für die Startseite, die sich ohne Code-Änderung austauschen lassen.
 window.JT_CONFIG = {
-  spotifindUrl: 'https://spotifind.de/jokes-tonic-paderborn',
   instagramUrl: 'https://www.instagram.com/helenevontroja_',
 
   newsletter: {
