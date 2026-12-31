@@ -1,4 +1,5 @@
 // Terminverwaltung: Migration, Anlegen, Ändern, Verschieben mit Mail, Absagen mit Stripe-Erstattung, Löschen.
+require('./clock');
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');

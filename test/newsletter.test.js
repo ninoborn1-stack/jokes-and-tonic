@@ -1,4 +1,5 @@
 // Newsletter über Brevo (nachgestellt): Double-Opt-in, doppelte Anmeldung, Fehler von Brevo, Rabattcode, Diagnose.
+require('./clock');
 const { test, before, after, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');

@@ -1,4 +1,5 @@
 // Stripe-Tests gegen einen nachgebauten Stripe-Server. Die echte Stripe-Bibliothek läuft mit, auch die Signaturprüfung.
+require('./clock');
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');

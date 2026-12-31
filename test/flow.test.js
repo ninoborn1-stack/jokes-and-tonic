@@ -1,4 +1,5 @@
 // End-to-end-Tests gegen eine frische Datenbank in einem Temp-Ordner.
+require('./clock');
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');

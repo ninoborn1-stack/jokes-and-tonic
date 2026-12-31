@@ -1,4 +1,5 @@
 // Tägliche Bereinigung: Fristen, Abgleich der Abmeldungen mit Brevo, Backups, Löschen der Testdaten, AGB als PDF.
+require('./clock');
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
