@@ -4,7 +4,7 @@ const nodemailer = require('nodemailer');
 const config = require('./config');
 const { qrPayload, qrPng } = require('./qr');
 const { ticketsPdf, agbPdf } = require('./pdf');
-const { venueOf, euro, dateLong, escapeHtml, taxNote, organizerLine, legalLinks, NO_WITHDRAWAL, orderLines, ticketLabels, orderNo } = require('./format');
+const { discountLabel, venueOf, euro, dateLong, escapeHtml, taxNote, organizerLine, legalLinks, NO_WITHDRAWAL, orderLines, ticketLabels, orderNo } = require('./format');
 
 // Versand über Brevo (Transaktions-Mails). Ohne BREVO_API_KEY werden Mails als .eml in data/outbox gespeichert.
 const outbox = path.join(config.dataDir, 'outbox');
@@ -68,7 +68,7 @@ function ticketMailHtml(order, { inline = true } = {}) {
 <div class="box"><strong style="font-size:17px">${dateLong(ev.date)}</strong><br>Einlass ${ev.doors} Uhr · Beginn ${ev.start} Uhr<br>${escapeHtml(venueOf(ev))}</div>
 <p>Zeig die QR-Codes am Einlass auf dem Handy oder ausgedruckt. Jeder Code gilt einmal. Deine Tickets und die AGB hängen als PDF an dieser Mail.</p>
 ${tickets}
-<p class="small" style="padding-top:16px;border-top:1px dashed #5b3a8c">${lines}<br>Bestellung ${escapeHtml(orderNo(order.id))} · Summe ${euro(order.total_cents)}${order.discount_cents ? ` (Newsletter-Rabatt −${euro(order.discount_cents)})` : ''}<br>${escapeHtml(taxNote(order.total_cents))}</p>
+<p class="small" style="padding-top:16px;border-top:1px dashed #5b3a8c">${lines}<br>Bestellung ${escapeHtml(orderNo(order.id))} · Summe ${euro(order.total_cents)}${order.discount_cents ? ` (${discountLabel(order)} −${euro(order.discount_cents)})` : ''}<br>${escapeHtml(taxNote(order.total_cents))}</p>
 <p><a href="${config.baseUrl}/bestellung/${order.id}">Tickets online ansehen</a></p>
 <p class="small">Einlass ab 18 Jahren. Fotografieren ist erlaubt, Filmen nicht.<br>Das Ticket ist übertragbar. Bei Nichterscheinen gibt es keine Erstattung.<br>${NO_WITHDRAWAL}</p>`);
 }
@@ -81,7 +81,7 @@ function ticketMailText(order) {
     `${dateLong(ev.date)}, Einlass ${ev.doors} Uhr, Beginn ${ev.start} Uhr`,
     venueOf(ev), '',
     ...orderLines(order.tickets).map((l) => `${l.qty} × ${l.label}: ${euro(l.cents)}`),
-    `${order.tickets.length} Ticket(s) bzw. QR-Code(s), Summe ${euro(order.total_cents)}${order.discount_cents ? ` (Newsletter-Rabatt −${euro(order.discount_cents)})` : ''}.`,
+    `${order.tickets.length} Ticket(s) bzw. QR-Code(s), Summe ${euro(order.total_cents)}${order.discount_cents ? ` (${discountLabel(order)} −${euro(order.discount_cents)})` : ''}.`,
     taxNote(order.total_cents),
     '', ...order.tickets.map((t, i) => `Ticket ${i + 1} (${ticketLabels(order.tickets)[i]}): ${t.id}`), '',
     'Deine Tickets mit QR-Codes und die AGB hängen als PDF an dieser Mail. Tickets online ansehen:',

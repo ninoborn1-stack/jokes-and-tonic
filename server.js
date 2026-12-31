@@ -9,8 +9,9 @@ const { productionProblems } = require('./src/startup');
 const mailer = require('./src/mailer');
 const cleanup = require('./src/cleanup');
 const events = require('./src/events');
+const vouchers = require('./src/vouchers');
 const { ticketsPdf } = require('./src/pdf');
-const { euro, dateLong, typeLabel, escapeHtml, taxNote, organizerLine, orderLines, ticketLabels, orderNo } = require('./src/format');
+const { discountLabel, euro, dateLong, typeLabel, escapeHtml, taxNote, organizerLine, orderLines, ticketLabels, orderNo } = require('./src/format');
 
 const app = express();
 app.disable('x-powered-by');
@@ -86,7 +87,8 @@ app.get('/api/session/:role', (req, res) => res.json({ ok: hasSession(req, req.p
 
 function publicDiscount() {
   const d = config.newsletterDiscount;
-  return { enabled: d.enabled, percent: d.percent, appliesTo: d.appliesTo, notCombinableWith: d.notCombinableWith || [], maxTicketsPerCode: d.maxTicketsPerCode, rules: mailer.discountRulesText(d) };
+  return { enabled: d.enabled, percent: d.percent, appliesTo: d.appliesTo, notCombinableWith: d.notCombinableWith || [], maxTicketsPerCode: d.maxTicketsPerCode, rules: mailer.discountRulesText(d),
+    codeField: d.enabled || vouchers.hasBatches() };
 }
 
 app.get('/api/events', (req, res) => {
@@ -111,13 +113,17 @@ app.post('/api/checkout', async (req, res, next) => {
       eventId: req.body.eventId, items: req.body.items, name: req.body.name,
       email: req.body.email, provider: req.body.provider, discountCode: req.body.discountCode,
     });
+    if (order.provider === 'voucher') { // Freikarte: nichts zu bezahlen, Tickets sofort ausstellen
+      await fulfil(order.id);
+      return res.json({ redirect: `${config.baseUrl}/bestellung/${order.id}` });
+    }
     const redirect = await payments.providers[order.provider].createPayment(order);
     res.json({ redirect });
   } catch (err) { next(err); }
 });
 
 app.post('/api/discount/check', (req, res, next) => {
-  try { res.json(store.checkDiscount(req.body.code, req.body.items)); }
+  try { res.json(store.checkDiscount(req.body.code, req.body.items, req.body.eventId)); }
   catch (err) { next(err); }
 });
 
@@ -206,7 +212,7 @@ app.get('/api/order/:id', async (req, res) => {
   if (o.status === 'pending' && o.stripe_session) { await syncWithStripe(o); o = store.getOrder(o.id); }
   res.json({
     id: o.id, status: o.status, name: o.name, email: o.email, total: o.total_cents,
-    expiresAt: o.expires_at, emailSent: !!o.email_sent_at, discount: o.discount_cents || 0, discountCode: o.discount_code || null,
+    expiresAt: o.expires_at, emailSent: !!o.email_sent_at, discount: o.discount_cents || 0, discountCode: o.discount_code || null, discountLabel: discountLabel(o),
     taxNote: taxNote(o.total_cents), organizer: organizerLine(),
     event: { date: o.event.date, dateLong: dateLong(o.event.date), doors: o.event.doors, start: o.event.start },
     lines: orderLines(o.tickets).map((l) => ({ label: l.label, qty: l.qty, cents: l.cents })),
@@ -256,7 +262,7 @@ if (!config.isProduction && config.paymentProviders.includes('mock')) {
       <h1>Testzahlung</h1>
       <p>${escapeHtml(o.name)} · ${escapeHtml(o.email)}<br>${dateLong(o.event.date)}</p>
       <ul>${orderLines(o.tickets).map((l) => `<li>${l.qty} × ${escapeHtml(l.label)}</li>`).join('')}</ul>
-      ${o.discount_cents ? `<p>Newsletter-Rabatt (${escapeHtml(o.discount_code)}): −${euro(o.discount_cents)}</p>` : ''}
+      ${o.discount_cents ? `<p>${discountLabel(o)} (${escapeHtml(o.discount_code)}): −${euro(o.discount_cents)}</p>` : ''}
       <p class="total">Summe: ${euro(o.total_cents)}</p>
       ${o.status !== 'pending' ? `<p class="error">Diese Bestellung ist ${o.status === 'expired' ? 'abgelaufen' : 'storniert'}.</p>` : ''}
       <form method="post" action="/pay/mock/${o.id}/confirm"><button class="btn primary" ${o.status === 'cancelled' ? 'disabled' : ''}>Zahlung erfolgreich simulieren</button></form>
@@ -364,14 +370,52 @@ app.post('/api/admin/events/:id/delete', requireRole('admin'), (req, res, next) 
   catch (err) { next(err); }
 });
 
+// Ein führendes = + - @ würde Excel als Formel ausführen
+const csvCell = (v) => `"${String(v ?? '').replace(/^(?=[=+\-@\t\r])/, "'").replace(/"/g, '""')}"`;
+const csvWhen = (iso) => new Date(iso).toLocaleString('de-DE', { timeZone: 'Europe/Berlin', dateStyle: 'short', timeStyle: 'short' });
+
+const csvDay = (iso) => iso.split('-').reverse().join('.');
+
+// Gutscheine
+app.get('/api/admin/vouchers', requireRole('admin'), (req, res) => res.json({ batches: vouchers.listBatches(), options: vouchers.formOptions() }));
+app.post('/api/admin/vouchers', requireRole('admin'), (req, res, next) => {
+  try { res.json({ ok: true, id: vouchers.createBatch(req.body).id }); }
+  catch (err) { next(err); }
+});
+app.get('/api/admin/vouchers/:id.csv', requireRole('admin'), (req, res, next) => {
+  try {
+    const b = vouchers.getBatch(req.params.id);
+    const status = (c) => (c.usedAt ? 'eingelöst' : c.active && b.active ? 'offen' : 'deaktiviert');
+    const csv = ['Code;Status;Eingelöst am;Bestellung;Rabatt;Gültig von;Gültig bis;Paket']
+      .concat(b.codes.map((c) => [c.code, status(c), c.usedAt && csvWhen(c.usedAt), c.orderNo, b.discount, csvDay(b.validFrom), csvDay(b.validUntil), b.name].map(csvCell).join(';')))
+      .join('\r\n');
+    const file = b.name.toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    res.type('text/csv; charset=utf-8').attachment(`gutscheine-${file || b.id}.csv`).send('\ufeff' + csv);
+  } catch (err) { next(err); }
+});
+app.get('/api/admin/vouchers/:id', requireRole('admin'), (req, res, next) => {
+  try { res.json(vouchers.getBatch(req.params.id)); }
+  catch (err) { next(err); }
+});
+app.post('/api/admin/vouchers/:id/active', requireRole('admin'), (req, res, next) => {
+  try { vouchers.setBatchActive(req.params.id, req.body.active === true); res.json({ ok: true }); }
+  catch (err) { next(err); }
+});
+// Code im Body, damit er nicht in Server-Logs landet
+app.post('/api/admin/vouchers/:id/code', requireRole('admin'), (req, res, next) => {
+  try { vouchers.setCodeActive(req.params.id, req.body.code, req.body.active === true); res.json({ ok: true }); }
+  catch (err) { next(err); }
+});
+app.post('/api/admin/vouchers/:id/delete', requireRole('admin'), (req, res, next) => {
+  try { vouchers.deleteBatch(req.params.id); res.json({ ok: true }); }
+  catch (err) { next(err); }
+});
+
 app.get('/api/admin/orders/:eventId.csv', requireRole('admin'), (req, res) => {
-  // Ein führendes = + - @ würde Excel als Formel ausführen
-  const q = (v) => `"${String(v ?? '').replace(/^(?=[=+\-@\t\r])/, "'").replace(/"/g, '""')}"`;
-  const when = (iso) => new Date(iso).toLocaleString('de-DE', { timeZone: 'Europe/Berlin', dateStyle: 'short', timeStyle: 'short' });
   const rows = store.listOrders(req.params.eventId).filter((o) => o.status === 'paid');
   const csv = ['Bestellung;Name;E-Mail;Tickets;Eingecheckt;Summe;Zahlart;Datum;Notiz;Ticketcodes']
-    .concat(rows.map((o) => [orderNo(o.id), o.name, o.email, o.qty, o.checked_in, (o.total_cents / 100).toFixed(2).replace('.', ','), o.provider, when(o.created_at), o.note,
-      store.getOrder(o.id).tickets.map((t) => t.id).join(' ')].map(q).join(';')))
+    .concat(rows.map((o) => [orderNo(o.id), o.name, o.email, o.qty, o.checked_in, (o.total_cents / 100).toFixed(2).replace('.', ','), o.provider, csvWhen(o.created_at), o.note,
+      store.getOrder(o.id).tickets.map((t) => t.id).join(' ')].map(csvCell).join(';')))
     .join('\r\n');
   res.type('text/csv; charset=utf-8').attachment(`gaesteliste-${store.getEvent(req.params.eventId)?.date || req.params.eventId}.csv`).send('﻿' + csv);
 });
@@ -404,7 +448,12 @@ app.post('/api/admin/resend/:orderId', requireRole('admin'), async (req, res, ne
   } catch (err) { next(err); }
 });
 app.post('/api/admin/refund/:orderId', requireRole('admin'), async (req, res, next) => {
-  try { await stripe.refund(store.getOrder(req.params.orderId)); res.json({ ok: true }); }
+  try {
+    const o = store.getOrder(req.params.orderId);
+    if (o?.provider === 'voucher' && o.status === 'paid') store.markRefunded(o.id); // Freikarte: kein Geld geflossen
+    else await stripe.refund(o);
+    res.json({ ok: true });
+  }
   catch (err) { next(err); }
 });
 app.post('/api/admin/guest', requireRole('admin'), async (req, res, next) => {

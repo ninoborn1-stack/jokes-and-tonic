@@ -6,7 +6,7 @@
 const Stripe = require('stripe');
 const config = require('./config');
 const store = require('./store');
-const { dateLong, typeLabel, seatsOf, venueOf } = require('./format');
+const { discountLabel, dateLong, typeLabel, seatsOf, venueOf } = require('./format');
 
 const MIN_SESSION_MINUTES = 30; // Vorgabe von Stripe für expires_at
 const WEBHOOK_PATH = '/api/webhooks/stripe';
@@ -25,20 +25,24 @@ const ready = () => !!(config.stripe.secretKey && config.stripe.webhookSecret);
 /** Positionen aus den gespeicherten Ticketpreisen. Rudeltickets als ein Paket, rabattierte Tickets als eigene Zeile. */
 function lineItems(order) {
   const description = `${config.event.name}, ${dateLong(order.event.date)}, Einlass ${order.event.doors} Uhr, ${venueOf(order.event)}`;
+  // Plätze zu gekauften Tickets zusammenfassen (Rudelticket: 4 Plätze), dann gleiche Preise zu einer Position
   const groups = new Map();
-  for (const t of order.tickets) {
-    const seats = seatsOf(t.type);
-    const key = seats > 1 ? t.type : `${t.type}:${t.price_cents}`;
-    const g = groups.get(key) || { type: t.type, seats, count: 0, cents: 0 };
-    g.count++; g.cents += t.price_cents;
+  for (let i = 0; i < order.tickets.length;) {
+    const { type } = order.tickets[i];
+    const seats = seatsOf(type);
+    const unit = order.tickets.slice(i, i + seats);
+    i += seats;
+    const cents = unit.reduce((s, t) => s + t.price_cents, 0);
+    if (!cents) continue; // kostenlose Tickets neben bezahlten: bei Stripe gibt es dafür keine Position
+    const discounted = unit.some((t) => t.discount_cents);
+    const key = `${type}:${cents}:${discounted}`;
+    const g = groups.get(key) || { type, seats, cents, discounted, quantity: 0 };
+    g.quantity++;
     groups.set(key, g);
   }
   const items = [...groups.values()].map((g) => {
-    const quantity = g.count / g.seats;
-    const unit = g.cents / quantity;
-    const full = config.ticketTypes.find((t) => t.id === g.type)?.price;
-    const name = `${typeLabel(g.type)}${g.seats > 1 ? ` (${g.seats} Personen)` : ''}${unit < full ? ' mit Newsletter-Rabatt' : ''}`;
-    return { quantity, price_data: { currency: 'eur', unit_amount: unit, product_data: { name, description } } };
+    const name = `${typeLabel(g.type)}${g.seats > 1 ? ` (${g.seats} Personen)` : ''}${g.discounted ? ` mit ${discountLabel(order)}` : ''}`;
+    return { quantity: g.quantity, price_data: { currency: 'eur', unit_amount: g.cents, product_data: { name, description } } };
   });
   const sum = items.reduce((s, i) => s + i.quantity * i.price_data.unit_amount, 0);
   if (sum !== order.total_cents) throw new Error(`Summe der Positionen (${sum}) passt nicht zur Bestellung ${order.id} (${order.total_cents})`);

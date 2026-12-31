@@ -1,4 +1,5 @@
 const fs = require('fs');
+const path = require('path');
 const { DatabaseSync } = require('node:sqlite');
 const config = require('./config');
 
@@ -58,15 +59,19 @@ db.exec(`
     confirmed_at TEXT
   );
 
-  -- Persönliche Rabattcodes, je einmal einlösbar
-  CREATE TABLE IF NOT EXISTS discount_codes (
-    code          TEXT PRIMARY KEY,
-    email         TEXT NOT NULL UNIQUE,
-    percent       INTEGER NOT NULL,
-    created_at    TEXT NOT NULL,
-    sent_at       TEXT,
-    used_order_id TEXT,
-    used_at       TEXT
+  -- Gutschein-Pakete aus dem Admin (src/vouchers.js). Die Regeln gelten für alle Codes des Pakets.
+  CREATE TABLE IF NOT EXISTS voucher_batches (
+    id          TEXT PRIMARY KEY,
+    name        TEXT NOT NULL,
+    kind        TEXT NOT NULL,              -- percent | amount
+    value       INTEGER NOT NULL,           -- Prozent oder Cent (Betrag einmal pro Bestellung)
+    valid_from  TEXT NOT NULL,              -- Datum in Berlin, beide Tage zählen mit
+    valid_until TEXT NOT NULL,
+    max_tickets INTEGER NOT NULL,           -- Rabatt auf höchstens so viele Tickets pro Bestellung
+    types       TEXT NOT NULL,              -- JSON-Liste der Ticketarten
+    events      TEXT,                       -- JSON-Liste der Termin-IDs, NULL = alle Termine
+    active      INTEGER NOT NULL DEFAULT 1,
+    created_at  TEXT NOT NULL
   );
 
   -- Protokoll: Einlass geschlossen / wieder geöffnet
@@ -87,12 +92,60 @@ if (!orderCols.includes('discount_code')) db.exec('ALTER TABLE orders ADD COLUMN
 if (!orderCols.includes('discount_cents')) db.exec('ALTER TABLE orders ADD COLUMN discount_cents INTEGER NOT NULL DEFAULT 0');
 if (!orderCols.includes('stripe_session')) db.exec('ALTER TABLE orders ADD COLUMN stripe_session TEXT');
 if (!orderCols.includes('mail_attempts')) db.exec('ALTER TABLE orders ADD COLUMN mail_attempts INTEGER NOT NULL DEFAULT 0');
+if (!orderCols.includes('discount_kind')) db.exec('ALTER TABLE orders ADD COLUMN discount_kind TEXT'); // 'voucher' = Gutschein, NULL = Newsletter-Code oder kein Code
 if (!orderCols.includes('mail_next_at')) db.exec('ALTER TABLE orders ADD COLUMN mail_next_at TEXT');
 const eventCols = db.prepare('PRAGMA table_info(events)').all().map((c) => c.name);
 if (!eventCols.includes('checked_in_total')) db.exec('ALTER TABLE events ADD COLUMN checked_in_total INTEGER'); // gesetzt, sobald die einzelnen Scans gelöscht sind
 if (!eventCols.includes('closed_at')) db.exec('ALTER TABLE events ADD COLUMN closed_at TEXT');
 
 if (!db.prepare('PRAGMA table_info(newsletter_signups)').all().some((c) => c.name === 'withdrawn_at')) db.exec('ALTER TABLE newsletter_signups ADD COLUMN withdrawn_at TEXT');
+
+// Rabatt pro Ticket in Cent, price_cents ist schon der reduzierte Preis
+if (!db.prepare('PRAGMA table_info(tickets)').all().some((c) => c.name === 'discount_cents')) db.exec('ALTER TABLE tickets ADD COLUMN discount_cents INTEGER NOT NULL DEFAULT 0');
+
+/**
+ * Rabattcodes, je einmal einlösbar: Newsletter-Codes haben eine E-Mail-Adresse, Gutscheine ein Paket (batch_id).
+ * In älteren Datenbanken ist email Pflicht. Das kann SQLite nicht per ALTER TABLE ändern, deshalb wird die
+ * Tabelle einmal neu angelegt und Zeile für Zeile übernommen. Vorher entsteht ein Backup.
+ */
+function migrateDiscountCodes() {
+  const cols = db.prepare('PRAGMA table_info(discount_codes)').all().map((c) => c.name);
+  if (cols.includes('batch_id')) return;
+  const create = (name) => db.exec(`CREATE TABLE ${name} (
+    code          TEXT PRIMARY KEY,
+    email         TEXT UNIQUE,
+    percent       INTEGER,
+    created_at    TEXT NOT NULL,
+    sent_at       TEXT,
+    used_order_id TEXT,
+    used_at       TEXT,
+    batch_id      TEXT REFERENCES voucher_batches(id),
+    active        INTEGER NOT NULL DEFAULT 1,
+    CHECK ((batch_id IS NULL AND email IS NOT NULL AND percent IS NOT NULL) OR (batch_id IS NOT NULL AND email IS NULL))
+  )`);
+  if (cols.length) {
+    const dir = process.env.BACKUP_DIR || path.join(config.dataDir, 'backups'); // wie src/backup.js
+    fs.mkdirSync(dir, { recursive: true });
+    const stamp = new Date().toISOString().slice(0, 19).replace('T', '-').replace(/:/g, '');
+    const file = path.join(dir, `${path.basename(config.dbFile, '.db')}-${stamp}-vor-gutscheinen.db`);
+    db.exec(`VACUUM INTO '${file.replace(/'/g, "''")}'`);
+    console.log(`[migration] Backup vor der Umstellung: ${file}`);
+  }
+  tx(() => {
+    if (!cols.length) create('discount_codes');
+    else {
+      const count = (t) => db.prepare(`SELECT COUNT(*) n FROM ${t}`).get().n;
+      create('discount_codes_new');
+      db.exec(`INSERT INTO discount_codes_new (code, email, percent, created_at, sent_at, used_order_id, used_at)
+        SELECT code, email, percent, created_at, sent_at, used_order_id, used_at FROM discount_codes ORDER BY rowid`);
+      if (count('discount_codes_new') !== count('discount_codes')) throw new Error('Migration der Rabattcodes unvollständig, nichts geändert.');
+      db.exec('DROP TABLE discount_codes');
+      db.exec('ALTER TABLE discount_codes_new RENAME TO discount_codes');
+    }
+    db.exec('CREATE INDEX idx_codes_batch ON discount_codes(batch_id)');
+  });
+}
+migrateDiscountCodes();
 
 /** Wandelt Datum + Uhrzeit in Berliner Zeit in einen UTC-ISO-String um. */
 function berlinToUtcIso(date, time) {
