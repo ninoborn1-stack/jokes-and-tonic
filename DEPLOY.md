@@ -102,6 +102,7 @@ Der Befehl zeigt die Dateien an und löscht sie erst, wenn du „ja“ eingibst:
 
 - **Deploy:** Jeder Push auf `main` geht automatisch live.
 - **Backup:** Der Server sichert die Datenbank täglich nach `DATA_DIR/backups` und löscht Backups nach 30 Tagen. Render macht zusätzlich täglich einen Snapshot der Disk. Von Hand: `npm run backup` in der Render-Shell.
+- **Umstellung für Gutscheine:** Beim ersten Start mit dieser Version baut der Server die Tabelle der Rabattcodes einmal um und übernimmt alle Newsletter-Codes. Vorher legt er in `DATA_DIR/backups` ein Backup mit der Endung `-vor-gutscheinen.db` an. Klappt das Backup nicht, startet der Server nicht und ändert nichts.
 - **Löschfristen:** stehen in [`src/cleanup.js`](src/cleanup.js) und in der Datenschutzerklärung. Der Server bereinigt einmal am Tag nach dem Backup, das Ergebnis steht unten im Admin. Wer sich per Nachricht vom Newsletter abmeldet, muss in Brevo aus der Liste entfernt werden, dann läuft die Frist.
 - **Nur eine Instanz:** Mehrere Instanzen auf derselben SQLite-Datei sind nicht vorgesehen.
 - **Schutz:** In Produktion startet der Server nicht, wenn `PAYMENT_PROVIDERS` leer ist oder etwas anderes als `stripe` enthält, oder wenn `ADMIN_PASSWORD`, `SCAN_PIN` oder `SESSION_SECRET` fehlt.

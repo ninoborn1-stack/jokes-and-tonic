@@ -186,6 +186,7 @@ label.field input, label.field select, label.field textarea {
 label.field textarea { min-height: 70px; resize: vertical; }
 label.field input:focus, label.field select:focus, label.field textarea:focus { outline: 2px solid var(--neon); outline-offset: -1px; border-color: transparent; }
 .pay-options { display: grid; gap: 6px; margin: 4px 0 14px; border: 0; padding: 0; }
+.pay-options[hidden] { display: none; }
 .pay-options legend { font-size: .9rem; color: var(--muted); margin-bottom: 6px; }
 .pay-opt { display: flex; gap: 10px; align-items: center; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius); cursor: pointer; font-size: .95rem; }
 .pay-opt:has(input:checked) { border-color: var(--neon); }

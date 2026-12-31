@@ -67,7 +67,7 @@
     $('#tax-note').textContent = data.kleinunternehmer ? 'Gemäß § 19 UStG wird keine Umsatzsteuer berechnet.' : `Alle Preise inkl. ${data.vatRate} % USt.`;
     const dc = data.discount || {};
     document.querySelectorAll('.js-pct').forEach((el) => { el.textContent = dc.percent; });
-    $('#code-field').hidden = !dc.enabled;
+    $('#code-field').hidden = !(dc.codeField ?? dc.enabled);
     document.querySelectorAll('.nl-perk').forEach((el) => { el.hidden = !dc.enabled; });
 
     const tm = $('#test-mode');
@@ -215,6 +215,8 @@
     nb.hidden = !extra; nb.textContent = extra;
   }
 
+  const buyLabel = (free) => (free ? 'Kostenlos bestellen' : 'Zahlungspflichtig bestellen');
+
   function renderSummary() {
     const lines = $('#sum-lines');
     lines.innerHTML = '';
@@ -235,7 +237,7 @@
     if (total && discount) {
       const li = document.createElement('li');
       li.className = 'discount';
-      li.innerHTML = `<span>Rabatt ${discount.percent} % · </span><span>−${euro(discount.discountCents)}</span>`;
+      li.innerHTML = `<span>${discount.percent ? `Rabatt ${discount.percent} %` : 'Rabatt'} · </span><span>−${euro(discount.discountCents)}</span>`;
       li.firstChild.append(discount.code);
       lines.append(li);
       const d = document.createElement('li');
@@ -247,7 +249,9 @@
     $('#sum-total').textContent = euro(total);
     const can = !!selected && selected.salesOpen && totalQty() > 0 && data.payments.length > 0;
     $('#buy').disabled = !can;
-    $('#buy').textContent = data.payments.length ? 'Zahlungspflichtig bestellen' : 'Online-Verkauf startet bald';
+    const free = totalQty() > 0 && total === 0; // Freikarte: keine Zahlung nötig
+    $('#pay-options').hidden = free || !data.payments.length;
+    $('#buy').textContent = data.payments.length ? buyLabel(free) : 'Online-Verkauf startet bald';
   }
 
   $('#checkout').addEventListener('submit', async (e) => {
@@ -274,7 +278,7 @@
       if (!res.ok) throw new Error(body.error || 'Fehler');
       location.href = body.redirect;
     } catch (ex) {
-      btn.textContent = 'Zahlungspflichtig bestellen';
+      btn.textContent = buyLabel(false);
       await load(true);
       if (discount) await applyCode(true);
       err.textContent = ex.message;
@@ -288,7 +292,7 @@
   function appliedText(d) {
     const list = (d.applied || []).map((a) => `${a.count} × ${a.label}`).join(', ');
     const n = (d.applied || []).reduce((s, a) => s + a.count, 0);
-    const chosen = selected ? selected.types.filter((t) => (data.discount.appliesTo || []).includes(t.id)).reduce((s, t) => s + (qty[t.id] || 0), 0) : 0;
+    const chosen = selected ? selected.types.filter((t) => (d.appliesTo || data.discount.appliesTo || []).includes(t.id)).reduce((s, t) => s + (qty[t.id] || 0), 0) : 0;
     const more = chosen - n;
     const rest = more > 0 ? ` ${more === 1 ? '1 weiteres Ticket' : `${more} weitere Tickets`} zum vollen Preis (max. ${d.maxTickets} pro Code).` : '';
     return `Angerechnet auf ${n === 1 ? '1 Ticket' : `${n} Tickets`}: ${list}.${rest}`;
@@ -326,12 +330,12 @@
     try {
       if (demo) discount = demoCheck(code);
       else {
-        const res = await fetch('api/discount/check', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, items: qty }) });
+        const res = await fetch('api/discount/check', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, items: qty, eventId: selected?.id }) });
         const body = await res.json();
         if (!res.ok) throw new Error(body.error || 'Fehler');
         discount = body;
       }
-      codeMsg(`${discount.percent} % Rabatt eingelöst: −${euro(discount.discountCents)}${demo ? ' (Vorschau)' : ''}`, true);
+      codeMsg(`${discount.percent ? `${discount.percent} % ` : ''}Rabatt eingelöst: −${euro(discount.discountCents)}${demo ? ' (Vorschau)' : ''}`, true);
     } catch (ex) { codeMsg(ex.message); }
     renderSummary();
   }
