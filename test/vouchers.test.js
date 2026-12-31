@@ -1,4 +1,5 @@
 // Gutschein-Pakete: Migration alter Datenbanken, Admin, Einlösen über Stripe, Freikarten ohne Stripe, Freigabe nach Abbruch und Erstattung.
+require('./clock');
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
