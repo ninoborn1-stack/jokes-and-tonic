@@ -3,7 +3,7 @@ const path = require('path');
 const PDFDocument = require('pdfkit');
 const config = require('./config');
 const { qrPng } = require('./qr');
-const { venueOf, euro, dateLong, ticketLabels, orderNo, legalLinks, NO_WITHDRAWAL } = require('./format');
+const { discountLabel, venueOf, euro, dateLong, ticketLabels, orderNo, legalLinks, NO_WITHDRAWAL } = require('./format');
 
 const root = path.join(__dirname, '..');
 const font = (family, weight) => path.join(root, 'node_modules/@fontsource', family, `files/${family}-latin-${weight}-normal.woff`);
@@ -52,6 +52,10 @@ async function ticketsPdf(order) {
     };
     pair('Bestellnummer', orderNo(order.id), 'left');
     pair('Preis', t.type === 'guest' ? 'Freiticket' : `${euro(t.price_cents)} inkl. ${config.vatRate} % USt.`, 'right');
+    if (t.discount_cents) {
+      doc.font('text').fontSize(9.5).fillColor(GREY)
+        .text(`statt ${euro(t.price_cents + t.discount_cents)}, ${discountLabel(order)} −${euro(t.discount_cents)}`, M, 663, { width: W - 2 * M, align: 'right' });
+    }
 
     line([
       ...(t.type === 'reduced' ? ['Ermäßigt: Bitte Studierendenausweis beim Einlass vorzeigen.'] : []),

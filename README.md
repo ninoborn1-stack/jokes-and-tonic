@@ -12,7 +12,7 @@ Ticketverkauf für **Jokes & Tonic – Paderborn unfiltered** (KamPBar, einmal i
 | Testzahlung | `/pay/mock/…` | nur lokal: simuliert eine erfolgreiche oder abgebrochene Zahlung |
 | Bestellung | `/bestellung/<id>` | Tickets mit QR-Codes und PDF (Link steht auch in der Mail) |
 | Einlass | `/scan` | Handy-Kamera scannt QR, zeigt **Gültig / Schon benutzt / Storniert / Falscher Tag / Ungültig**, Abendkasse-Zähler (+/–), „Einlass schließen“ mit Abschlussübersicht |
-| Admin | `/admin` | Termine anlegen, ändern, verschieben (mit Mail an alle Käufer:innen), absagen (mit Stripe-Erstattung und Mail), löschen; Protokoll aller Änderungen; Übersicht und Abschluss pro Termin, Bestellungen mit Suche, PDF, Testmail, Mail erneut senden, Erstatten, Gästeliste/Freitickets, CSV-Export |
+| Admin | `/admin` | Gutschein-Pakete (Codes erstellen, CSV, deaktivieren); Termine anlegen, ändern, verschieben (mit Mail an alle Käufer:innen), absagen (mit Stripe-Erstattung und Mail), löschen; Protokoll aller Änderungen; Übersicht und Abschluss pro Termin, Bestellungen mit Suche, PDF, Testmail, Mail erneut senden, Erstatten, Gästeliste/Freitickets, CSV-Export |
 | Rechtliches | `/impressum`, `/agb`, `/datenschutz` | Impressum, AGB und Datenschutzerklärung |
 
 Weitere Details:
@@ -24,6 +24,7 @@ Weitere Details:
 - **Ermäßigt:** Der Scanner zeigt beim Einlass „Studierendenausweis prüfen!“.
 - **Umsatzsteuer:** Belege und Ticket-Mail zeigen „inkl. 7 % USt.“ mit Betrag (`vatRate` in `src/config.js`).
 - **Newsletter-Rabatt:** Nach dem Double-Opt-in bekommt jede E-Mail-Adresse einen persönlichen Code (20 %, einmal einlösbar, für max. 2 Normal- oder Ermäßigt-Tickets pro Bestellung, nicht mit Early Bird oder Rudelticket). Der Checkout zeigt, auf welche Tickets der Rabatt angerechnet wurde. Regeln in `newsletterDiscount` in `src/config.js`, Codefeld im Checkout.
+- **Gutscheine:** Im Admin unter „Gutscheine“ entstehen Pakete mit 10, 25, 50 oder 100 Codes (Prozent pro Ticket oder fester Betrag pro Bestellung, Zeitraum, Ticketarten, Termine). Jeder Code gilt einmal, eingelöst ist er erst mit der bestätigten Zahlung. Bei Abbruch, Erstattung oder Storno wird er wieder frei. 100 % ergibt eine Freikarte: Die Bestellung läuft ohne Stripe durch und belegt normal Plätze.
 - **Tickets** sind nicht personalisiert, jeder QR-Code gilt genau einmal. Ein Fehlscan lässt sich im Scanner rückgängig machen.
 - **Mail:** Über Brevo (Transaktions-Mails), Absender „Jokes & Tonic“, Antworten an `REPLY_TO` (trojanski@jokesandtonic.de). Mit QR-Codes, PDF-Tickets, AGB als PDF und Kalendereintrag. Ohne `BREVO_API_KEY` landen alle Mails (Tickets, Bestätigung, Rabattcode) als `.eml` in `data/outbox/`.
 
@@ -70,7 +71,8 @@ server.js           Express-Server, alle Routen
 src/config.js       Event, Vorgaben, Preise, Veranstalterin
 src/events.js       Terminverwaltung (anlegen, verschieben, absagen, Protokoll)
 src/db.js           SQLite-Datenbank (node:sqlite, keine Zusatzsoftware)
-src/store.js        Bestellungen, Kontingent, Einlass
+src/store.js        Bestellungen, Kontingent, Rabattcodes, Einlass
+src/vouchers.js     Gutschein-Pakete im Admin
 src/cleanup.js      Tägliche Bereinigung (Löschfristen)
 src/mailer.js       Mails über Brevo: Tickets, Double-Opt-in, Rabattcode
 src/payments.js     Zahlungsanbieter (stripe, lokal mock)

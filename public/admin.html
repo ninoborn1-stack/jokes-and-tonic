@@ -33,6 +33,14 @@
     .ev-form-grid .wide { grid-column: 1 / -1; }
     .hint { display: block; font-size: .78rem; margin-top: 3px; }
     .log { font-size: .85rem; color: var(--muted); margin: 0; padding-left: 18px; }
+    .vo-open { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 16px; }
+    .vo-codes { max-height: 420px; overflow: auto; margin-top: 12px; }
+    .vo-codes td { vertical-align: middle; }
+    .vo-codes code { white-space: nowrap; font-size: 1rem; letter-spacing: .04em; }
+    .vo-checks { border: 0; padding: 0; margin: 0 0 12px; display: flex; flex-wrap: wrap; gap: 6px 18px; }
+    .vo-checks[hidden] { display: none; }
+    .vo-checks legend { color: var(--muted); font-size: .9rem; margin-bottom: 6px; padding: 0; }
+    .vo-checks .check { margin: 0; font-size: .9rem; }
     .btn.danger { border-color: var(--bad); color: var(--bad); }
     /* Handy: jede Bestellung als Block statt als breite Tabelle */
     @media (max-width: 900px) {
@@ -91,6 +99,32 @@
         </form>
         <div class="ev-list" id="ev-list"></div>
         <p class="muted" id="ev-result" role="status" style="margin-bottom:0"></p>
+      </section>
+
+      <section class="card" id="vouchers">
+        <div class="orders-head"><h3 style="margin:0">Gutscheine</h3><button class="btn small primary" id="vo-new" type="button">Neues Paket</button></div>
+        <p class="muted" style="margin:8px 0 0;font-size:.9rem">Ein Paket enthält mehrere Codes mit denselben Regeln. Jeder Code gilt einmal, bei Erstattung oder Storno wird er wieder frei. Der automatische Newsletter-Code läuft davon unabhängig.</p>
+        <form id="vo-form" hidden style="margin-top:16px;border-top:1px solid var(--line);padding-top:16px">
+          <h4 style="margin-top:0">Neues Paket</h4>
+          <div class="ev-form-grid">
+            <label class="field wide">Name des Pakets<input name="name" maxlength="100" required placeholder="z. B. Gewinnspiel Instagram Januar"></label>
+            <label class="field">Anzahl Codes<select name="count"></select></label>
+            <label class="field">Rabatt in<select name="kind"><option value="percent">Prozent (%)</option><option value="amount">Euro (€)</option></select></label>
+            <label class="field">Höhe<input name="value" inputmode="decimal" required maxlength="8"><span class="hint" id="vo-value-hint"></span></label>
+            <label class="field">Max. Tickets pro Bestellung<input name="max_tickets" type="number" min="1" required><span class="hint">Weitere Tickets kosten den vollen Preis. Ein Rudelticket zählt als 1 Ticket.</span></label>
+            <label class="field">Gültig von<input name="valid_from" type="date" required></label>
+            <label class="field">Gültig bis<input name="valid_until" type="date" required><span class="hint">Tag der Bestellung, dieser Tag zählt mit</span></label>
+            <label class="field">Präfix (optional)<input name="prefix" maxlength="11" placeholder="z. B. JT-" autocapitalize="characters"></label>
+          </div>
+          <fieldset class="vo-checks" id="vo-types"><legend>Gilt für diese Ticketarten</legend></fieldset>
+          <label class="check"><input type="checkbox" name="limitEvents"> <span>Nur für bestimmte Termine</span></label>
+          <fieldset class="vo-checks" id="vo-events" hidden><legend>Gilt nur für diese Termine</legend></fieldset>
+          <div class="acts"><button class="btn primary">Codes erstellen</button><button class="btn ghost" type="button" id="vo-cancel">Abbrechen</button></div>
+          <p class="error" id="vo-msg" role="alert"></p>
+        </form>
+        <div class="ev-list" id="vo-list"></div>
+        <div class="vo-open" id="vo-open" hidden></div>
+        <p class="muted" id="vo-result" role="status" style="margin-bottom:0"></p>
       </section>
 
       <section class="card" id="closing" hidden></section>
@@ -159,7 +193,7 @@
         e.preventDefault();
         const r = await fetch('/api/login/admin', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ secret: $('#pw').value }) });
         if (!r.ok) { $('#login-err').textContent = r.status === 429 ? 'Zu viele Versuche.' : 'Passwort falsch.'; return; }
-        $('#login').hidden = true; load();
+        $('#login').hidden = true; load(); loadVouchers();
       });
 
       async function load() {
@@ -276,7 +310,7 @@
           }
           form.hidden = true;
           $('#ev-result').textContent = (editing ? (r.moved ? 'Termin verschoben.' : 'Termin gespeichert.') : 'Termin angelegt.') + mailInfo(r.mails);
-          load();
+          load(); loadVouchers();
         } catch (err) { $('#ev-msg').textContent = err.message; }
         btn.disabled = false;
       });
@@ -302,6 +336,108 @@
         catch (err) { alert(err.message); }
       }
 
+      // ---------- Gutscheine ----------
+      const vf = $('#vo-form');
+      let batches = [];
+      let vo = null; // Auswahl fürs Formular
+      let openId = null;
+      const day = (iso) => iso.split('-').reverse().join('.');
+      const batchBadge = (b) => (!b.active ? '<span class="badge bad">deaktiviert</span>' : b.expired ? '<span class="badge warn">abgelaufen</span>' : b.upcoming ? '<span class="badge warn">noch nicht gültig</span>' : '<span class="badge">aktiv</span>');
+
+      async function loadVouchers() {
+        const d = await api('/api/admin/vouchers');
+        batches = d.batches; vo = d.options;
+        $('#vo-list').innerHTML = batches.length ? batches.map((b) => `<div class="ev-item">
+          <h4>${esc(b.name)} ${batchBadge(b)}</h4>
+          <p>${b.total} Codes, davon ${b.used} eingelöst · Rabatt ${esc(b.discount)} · gültig ${day(b.validFrom)} bis ${day(b.validUntil)}</p>
+          <p>Bis ${b.maxTickets} ${b.maxTickets === 1 ? 'Ticket' : 'Tickets'} pro Bestellung · ${esc(b.types.join(', '))} · ${b.events ? `nur ${esc(b.events.join(' / '))}` : 'alle Termine'}</p>
+          <div class="acts"><button class="btn small" type="button" data-vo="open" data-id="${b.id}">${b.id === openId ? 'Codes ausblenden' : 'Codes ansehen'}</button><a class="btn small" href="/api/admin/vouchers/${b.id}.csv">CSV herunterladen</a><button class="btn small" type="button" data-vo="toggle" data-id="${b.id}">${b.active ? 'Paket deaktivieren' : 'Paket aktivieren'}</button>${b.used ? '' : `<button class="btn small ghost" type="button" data-vo="delete" data-id="${b.id}">Löschen</button>`}</div>
+        </div>`).join('') : '<p class="muted">Noch keine Gutscheine. Leg oben ein Paket an.</p>';
+        await renderBatch();
+      }
+
+      async function renderBatch() {
+        const box = $('#vo-open');
+        if (!openId || !batches.some((b) => b.id === openId)) { openId = null; box.hidden = true; return; }
+        const b = await api(`/api/admin/vouchers/${openId}`);
+        if (b.id !== openId) return;
+        const free = b.codes.filter((c) => !c.usedAt && c.active).map((c) => c.code);
+        const status = (c) => (c.usedAt ? `<span class="badge">eingelöst</span> ${when(c.usedAt)} Uhr, Bestellung <a href="/bestellung/${c.orderId}" target="_blank">${esc(c.orderNo)}</a>` : c.active ? 'offen' : '<span class="badge bad">deaktiviert</span>');
+        box.innerHTML = `<div class="orders-head"><h4 style="margin:0">${esc(b.name)}</h4><button class="btn small" type="button" data-vo="copy" ${free.length ? '' : 'disabled'}>${free.length} offene Codes kopieren</button></div>
+          <div class="vo-codes"><table><thead><tr><th>Code</th><th>Status</th><th></th></tr></thead><tbody>${b.codes.map((c) => `<tr>
+            <td><code>${esc(c.code)}</code></td><td>${status(c)}</td>
+            <td class="num">${c.usedAt ? '' : `<button class="btn small ghost" type="button" data-vo="code" data-code="${esc(c.code)}" data-active="${c.active ? '' : '1'}" aria-label="${esc(c.code)} ${c.active ? 'deaktivieren' : 'aktivieren'}">${c.active ? 'Deaktivieren' : 'Aktivieren'}</button>`}</td></tr>`).join('')}</tbody></table></div>`;
+        box.querySelector('[data-vo="copy"]').codes = free;
+        box.hidden = false;
+      }
+
+      async function copyText(text) {
+        try { await navigator.clipboard.writeText(text); } catch { // ohne https oder Freigabe
+          const t = document.createElement('textarea');
+          t.value = text; document.body.append(t); t.select();
+          const ok = document.execCommand('copy'); t.remove();
+          if (!ok) throw new Error('Kopieren hat nicht geklappt. Nimm bitte die CSV-Datei.');
+        }
+      }
+
+      $('#vouchers').addEventListener('click', async (e) => {
+        const btn = e.target.closest('[data-vo]');
+        if (!btn) return;
+        const b = batches.find((x) => x.id === btn.dataset.id);
+        const say = (t) => { $('#vo-result').textContent = t; };
+        try {
+          switch (btn.dataset.vo) {
+            case 'open': openId = openId === b.id ? null : b.id; say(''); break;
+            case 'toggle':
+              if (b.active && !confirm(`Paket „${b.name}“ deaktivieren?\n\nAlle offenen Codes daraus lassen sich nicht mehr einlösen. Schon gekaufte Tickets bleiben gültig. Du kannst das Paket später wieder aktivieren.`)) return;
+              await api(`/api/admin/vouchers/${b.id}/active`, { active: !b.active });
+              say(`„${b.name}“ ${b.active ? 'deaktiviert' : 'aktiviert'}.`); break;
+            case 'delete':
+              if (!confirm(`Paket „${b.name}“ mit ${b.total} Codes löschen?\n\nSchon verteilte Codes funktionieren dann nicht mehr. Das lässt sich nicht rückgängig machen.`)) return;
+              await api(`/api/admin/vouchers/${b.id}/delete`, {});
+              say(`„${b.name}“ gelöscht.`); break;
+            case 'code':
+              await api(`/api/admin/vouchers/${openId}/code`, { code: btn.dataset.code, active: !!btn.dataset.active });
+              say(`${btn.dataset.code} ${btn.dataset.active ? 'aktiviert' : 'deaktiviert'}.`); break;
+            case 'copy': await copyText(btn.codes.join('\n')); say(`${btn.codes.length} Codes kopiert.`); return;
+          }
+          await loadVouchers();
+        } catch (err) { alert(err.message); }
+      });
+
+      const checks = (list, name) => list.map((x) => `<label class="check"><input type="checkbox" name="${name}" value="${esc(x.id)}" ${x.checked ? 'checked' : ''}> <span>${esc(x.label)}</span></label>`).join('');
+      const valueHint = () => { $('#vo-value-hint').textContent = vf.kind.value === 'percent' ? '1 bis 100, pro Ticket. 100 = Freikarte' : 'z. B. 10 oder 12,50, einmal pro Bestellung'; };
+      vf.kind.onchange = valueHint;
+      vf.limitEvents.onchange = () => { $('#vo-events').hidden = !vf.limitEvents.checked; };
+      $('#vo-new').onclick = () => {
+        vf.reset();
+        vf.count.innerHTML = vo.counts.map((n) => `<option>${n}</option>`).join('');
+        vf.max_tickets.value = vo.maxTickets; vf.max_tickets.max = vo.maxTicketsLimit;
+        vf.valid_from.value = vo.today;
+        $('#vo-types').innerHTML = `<legend>Gilt für diese Ticketarten</legend>${checks(vo.types, 'types')}`;
+        $('#vo-events').innerHTML = `<legend>Gilt nur für diese Termine</legend>${checks(vo.events, 'events') || '<span class="muted">Keine kommenden Termine.</span>'}`;
+        $('#vo-events').hidden = true; $('#vo-msg').textContent = '';
+        valueHint();
+        vf.hidden = false; vf.name.focus();
+      };
+      $('#vo-cancel').onclick = () => { vf.hidden = true; };
+      vf.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const f = new FormData(vf);
+        const btn = vf.querySelector('button.primary');
+        btn.disabled = true;
+        try {
+          const r = await api('/api/admin/vouchers', {
+            ...Object.fromEntries(['name', 'count', 'kind', 'value', 'max_tickets', 'valid_from', 'valid_until', 'prefix'].map((k) => [k, f.get(k)])),
+            types: f.getAll('types'), events: vf.limitEvents.checked ? f.getAll('events') : null,
+          });
+          vf.hidden = true; openId = r.id;
+          $('#vo-result').textContent = `${f.get('count')} Codes erstellt.`;
+          await loadVouchers();
+        } catch (err) { $('#vo-msg').textContent = err.message; }
+        btn.disabled = false;
+      });
+
       let seq = 0;
       async function loadOrders() {
         const me = ++seq;
@@ -314,7 +450,7 @@
         $('#orders-title').textContent = search ? 'Suchergebnis' : `Bestellungen · ${ev.label}`;
         $('#csv').hidden = search;
         if (!search) $('#csv').href = `/api/admin/orders/${ev.id}.csv`;
-        const badge = (o) => (o.status === 'paid' ? `<span class="badge">${o.provider === 'guest' ? 'Gast' : 'bezahlt'}</span>` : o.status === 'refunded' ? `<span class="badge bad">${o.provider === 'guest' ? 'storniert' : 'erstattet'}</span>` : '<span class="badge warn">reserviert</span>')
+        const badge = (o) => (o.status === 'paid' ? `<span class="badge">${o.provider === 'guest' ? 'Gast' : o.provider === 'voucher' ? 'Freikarte' : 'bezahlt'}</span>` : o.status === 'refunded' ? `<span class="badge bad">${['guest', 'voucher'].includes(o.provider) ? 'storniert' : 'erstattet'}</span>` : '<span class="badge warn">reserviert</span>')
           + (o.status === 'paid' && !o.emailSent && o.email ? ' <span class="badge bad">Mail fehlt</span>' : '');
         $('#orders').innerHTML = list.length ? list.map((o) => `<tr>
           <td data-l="Nr."><a href="/bestellung/${o.id}" target="_blank">${esc(o.no)}</a></td>
@@ -322,14 +458,15 @@
           <td data-l="E-Mail">${esc(o.email) || '–'}</td><td class="num" data-l="Tickets">${o.qty}</td><td class="num" data-l="Betrag">${euro(o.total)}</td>
           <td data-l="Status"><span>${badge(o)}</span></td><td data-l="Zeitpunkt">${when(o.createdAt)}</td>
           <td data-l="Eingecheckt">${o.checkedIn === null ? '–' : o.checkedIn === 0 ? 'nein' : o.checkedIn === o.qty ? 'ja' : `${o.checkedIn} von ${o.qty}`}</td>
-          <td class="acts-cell"><div class="acts">${o.status === 'paid' ? `<a class="btn small" href="/tickets/${o.id}/pdf" target="_blank">PDF öffnen</a>` : ''}${o.status === 'paid' && o.email ? `<button class="btn small" data-resend="${o.id}">Mail erneut senden</button>` : ''}${o.status === 'paid' && o.provider === 'stripe' ? `<button class="btn small" data-refund="${o.id}">Erstatten</button>` : ''}</div></td></tr>`).join('')
+          <td class="acts-cell"><div class="acts">${o.status === 'paid' ? `<a class="btn small" href="/tickets/${o.id}/pdf" target="_blank">PDF öffnen</a>` : ''}${o.status === 'paid' && o.email ? `<button class="btn small" data-resend="${o.id}">Mail erneut senden</button>` : ''}${o.status === 'paid' && o.provider === 'stripe' ? `<button class="btn small" data-refund="${o.id}">Erstatten</button>` : ''}${o.status === 'paid' && o.provider === 'voucher' ? `<button class="btn small" data-refund="${o.id}">Stornieren</button>` : ''}</div></td></tr>`).join('')
           : `<tr><td colspan="9" class="muted">${search ? 'Nichts gefunden.' : 'Noch keine Bestellungen.'}</td></tr>`;
         document.querySelectorAll('[data-refund]').forEach((b) => b.onclick = async () => {
           const o = list.find((x) => x.id === b.dataset.refund);
           const used = o.checkedIn ? `\n\nAchtung: ${o.checkedIn} davon schon am Einlass gescannt.` : '';
-          if (!confirm(`${euro(o.total)} an ${o.name} erstatten?\n\n${o.qty} Ticket(s) werden sofort ungültig. Das lässt sich nicht rückgängig machen.${used}`)) return;
+          const free = o.provider === 'voucher';
+          if (!confirm(`${free ? `Freikarte von ${o.name} stornieren?` : `${euro(o.total)} an ${o.name} erstatten?`}\n\n${o.qty} Ticket(s) werden sofort ungültig. Das lässt sich nicht rückgängig machen.${used}`)) return;
           b.disabled = true; b.textContent = 'Einen Moment …';
-          try { await api(`/api/admin/refund/${o.id}`, {}); load(); } catch (e) { alert(e.message); b.disabled = false; b.textContent = 'Erstatten'; }
+          try { await api(`/api/admin/refund/${o.id}`, {}); load(); loadVouchers(); } catch (e) { alert(e.message); b.disabled = false; b.textContent = free ? 'Stornieren' : 'Erstatten'; }
         });
         document.querySelectorAll('[data-resend]').forEach((b) => b.onclick = async () => {
           b.disabled = true;
@@ -372,7 +509,7 @@
         b.disabled = false;
       });
 
-      fetch('/api/session/admin').then((r) => r.json()).then((s) => s.ok ? load() : ($('#login').hidden = false));
+      fetch('/api/session/admin').then((r) => r.json()).then((s) => s.ok ? (load(), loadVouchers()) : ($('#login').hidden = false));
     })();
   </script>
 </body>

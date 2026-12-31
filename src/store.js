@@ -78,7 +78,7 @@ function upcomingEvents(limit = 12) {
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
-// ---------- Rabattcodes (Newsletter) ----------
+// ---------- Rabattcodes (Newsletter und Gutscheine) ----------
 
 const DC = config.newsletterDiscount;
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // ohne 0/O und 1/I
@@ -93,51 +93,112 @@ function newCode() {
 const listLabels = (ids) => ids.map((id) => typeById[id]?.label || id).join(' und ');
 const NOT_COMBINABLE_TEXT = { early: 'Early-Bird-Tickets', group: 'dem Rudelticket' };
 
+const berlinToday = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Berlin' });
+const dateShort = (iso) => iso.split('-').reverse().join('.');
+const MIN_PAYMENT_CENTS = 50; // kleinster Betrag, den Stripe in Euro annimmt
+
+/** Sucht einen Code samt Paket. Bei Gutscheinen dürfen die Bindestriche fehlen. */
+function findCode(code) {
+  const sql = `SELECT c.*, b.kind, b.value, b.valid_from, b.valid_until, b.max_tickets, b.types, b.events, b.active AS batch_active
+    FROM discount_codes c LEFT JOIN voucher_batches b ON b.id = c.batch_id WHERE`;
+  return db.prepare(`${sql} c.code = ?`).get(code)
+    || db.prepare(`${sql} c.batch_id IS NOT NULL AND replace(c.code, '-', '') = ?`).get(code.replace(/-/g, ''));
+}
+
+/** Regeln eines Codes: Newsletter-Codes aus der Config, Gutscheine aus ihrem Paket. */
+function codeRules(row) {
+  if (!row.batch_id) {
+    return { kind: 'percent', value: row.percent, types: DC.appliesTo, blocked: DC.notCombinableWith || [], maxTickets: DC.maxTicketsPerCode || null };
+  }
+  const types = JSON.parse(row.types);
+  return { kind: row.kind, value: row.value, types, blocked: ['early', 'group'].filter((t) => !types.includes(t)), maxTickets: row.max_tickets };
+}
+
+/** Wirft, wenn ein Gutschein gerade nicht gilt (deaktiviert, Zeitraum, Termin). */
+function assertVoucherValid(row, eventId) {
+  if (!row.active || !row.batch_active) throw new UserError('Dieser Rabattcode ist nicht mehr aktiv.');
+  const today = berlinToday();
+  if (today < row.valid_from) throw new UserError(`Dieser Rabattcode gilt erst ab dem ${dateShort(row.valid_from)}.`);
+  if (today > row.valid_until) throw new UserError(`Dieser Rabattcode ist abgelaufen. Er galt bis zum ${dateShort(row.valid_until)}.`);
+  const only = row.events && JSON.parse(row.events);
+  if (only && !only.includes(eventId)) {
+    const dates = only.map(getEvent).filter(Boolean).map((e) => dateShort(e.date));
+    throw new UserError(dates.length ? `Dieser Rabattcode gilt nur für ${dates.length === 1 ? 'den Termin' : 'die Termine'} am ${dates.join(', ')}.` : 'Dieser Rabattcode gilt für keinen aktuellen Termin.');
+  }
+}
+
 /**
  * Rechnet die Preise einer Ticketauswahl aus, optional mit Rabattcode.
  * Liefert pro Ticket den Endpreis, damit Umsatz und Belege stimmen. Wirft UserError bei ungültigem Code.
  */
-function priceOrder(wanted, codeRaw) {
+function priceOrder(wanted, codeRaw, eventId) {
   // Ein Ticket-Eintrag pro Platz. Beim Rudelticket wird der Paketpreis auf die Plätze verteilt (80 € → 4 × 20 €).
   const tickets = [];
+  const units = []; // gekaufte Tickets: ein Rudelticket ist eine Einheit aus 4 Plätzen
   for (const w of wanted) {
     const { price } = typeById[w.type];
     const seats = seatsOf(w.type);
-    const base = Math.floor(price / seats);
     for (let i = 0; i < w.qty; i++) {
-      for (let k = 0; k < seats; k++) tickets.push({ type: w.type, price: base + (k === 0 ? price - base * seats : 0) });
+      const unit = { type: w.type, price, seats: split(price, seats).map((p) => ({ type: w.type, price: p, discount: 0 })) };
+      units.push(unit);
+      tickets.push(...unit.seats);
     }
   }
-  const subtotal = tickets.reduce((s, t) => s + t.price, 0);
+  const subtotal = units.reduce((s, u) => s + u.price, 0);
   const code = normCode(codeRaw);
-  if (!code) return { tickets, subtotal, discountCents: 0, total: subtotal, code: null, percent: 0, applied: [] };
+  if (!code) return { tickets, subtotal, discountCents: 0, total: subtotal, code: null, kind: null, percent: 0, applied: [] };
 
-  if (!DC.enabled) throw new UserError('Rabattcodes sind gerade nicht aktiv.');
-  const row = db.prepare('SELECT * FROM discount_codes WHERE code = ?').get(code);
+  const row = findCode(code);
+  if (!DC.enabled && !row?.batch_id) throw new UserError('Rabattcodes sind gerade nicht aktiv.');
   if (!row) throw new UserError('Diesen Rabattcode gibt es nicht. Bitte prüf die Schreibweise.');
   if (row.used_at) throw new UserError('Dieser Rabattcode wurde schon eingelöst.');
-  const busy = db.prepare(`SELECT 1 FROM orders o WHERE o.discount_code = ? AND ${HELD_SQL}`).get(code, nowIso());
+  if (row.batch_id) assertVoucherValid(row, eventId);
+  const busy = db.prepare(`SELECT 1 FROM orders o WHERE o.discount_code = ? AND ${HELD_SQL}`).get(row.code, nowIso());
   if (busy) throw new UserError(`Dieser Rabattcode steckt gerade in einer offenen Bestellung. Versuch es in ${config.reservationMinutes} Minuten noch einmal.`, 409);
-  const blocked = wanted.find((w) => (DC.notCombinableWith || []).includes(w.type));
+  const rules = codeRules(row);
+  const blocked = wanted.find((w) => rules.blocked.includes(w.type));
   if (blocked) {
     throw new UserError(`Der Rabattcode lässt sich nicht mit ${NOT_COMBINABLE_TEXT[blocked.type] || typeById[blocked.type].label} kombinieren.`);
   }
-  let eligible = tickets.filter((t) => DC.appliesTo.includes(t.type)).sort((a, b) => b.price - a.price);
-  if (!eligible.length) throw new UserError(`Der Rabattcode gilt nur für ${listLabels(DC.appliesTo)}.`);
-  if (DC.maxTicketsPerCode) eligible = eligible.slice(0, DC.maxTicketsPerCode);
+  let eligible = units.filter((u) => rules.types.includes(u.type)).sort((a, b) => b.price - a.price);
+  if (!eligible.length) throw new UserError(`Der Rabattcode gilt nur für ${listLabels(rules.types)}.`);
+  if (rules.maxTickets) eligible = eligible.slice(0, rules.maxTickets);
+  const offs = rules.kind === 'percent'
+    ? eligible.map((u) => Math.round((u.price * rules.value) / 100))
+    : shareAmount(rules.value, eligible.map((u) => u.price));
   let discountCents = 0;
   const byType = {};
-  for (const t of eligible) {
-    const off = Math.round((t.price * row.percent) / 100);
-    t.price -= off;
-    t.discounted = true;
+  eligible.forEach((u, i) => {
+    const off = offs[i];
+    split(off, u.seats.length).forEach((o, k) => { u.seats[k].price -= o; u.seats[k].discount = o; });
     discountCents += off;
-    byType[t.type] = byType[t.type] || { type: t.type, label: typeById[t.type].label, count: 0, cents: 0 };
-    byType[t.type].count++;
-    byType[t.type].cents += off;
+    byType[u.type] = byType[u.type] || { type: u.type, label: typeById[u.type].label, count: 0, cents: 0 };
+    byType[u.type].count++;
+    byType[u.type].cents += off;
+  });
+  const total = subtotal - discountCents;
+  if (total > 0 && total < MIN_PAYMENT_CENTS) {
+    throw new UserError(`Mit diesem Code blieben nur ${euro(total)} übrig. Beträge unter ${euro(MIN_PAYMENT_CENTS)} lassen sich nicht online bezahlen. Bitte wähl andere Tickets.`);
   }
   // applied: auf welche Tickets der Rabatt angerechnet wurde (für die Anzeige im Checkout)
-  return { tickets, subtotal, discountCents, total: subtotal - discountCents, code, percent: row.percent, applied: Object.values(byType) };
+  return { tickets, subtotal, discountCents, total, code: row.code, kind: row.batch_id ? 'voucher' : null,
+    percent: rules.kind === 'percent' ? rules.value : null, applied: Object.values(byType), appliesTo: rules.types, maxTickets: rules.maxTickets };
+}
+
+/** Teilt einen Betrag auf n Plätze, der Rest geht auf den ersten. */
+function split(cents, n) {
+  const base = Math.floor(cents / n);
+  return Array.from({ length: n }, (_, k) => base + (k === 0 ? cents - base * n : 0));
+}
+
+/** Verteilt einen festen Betrag im Verhältnis der Preise, höchstens bis alles kostenlos ist. */
+function shareAmount(amount, prices) {
+  const sum = prices.reduce((s, p) => s + p, 0);
+  const total = Math.min(amount, sum);
+  const offs = prices.map((p) => Math.floor((total * p) / sum));
+  let rest = total - offs.reduce((s, o) => s + o, 0);
+  for (let i = 0; rest > 0; i = (i + 1) % offs.length) if (offs[i] < prices[i]) { offs[i]++; rest--; }
+  return offs;
 }
 
 function parseItems(items) {
@@ -152,12 +213,12 @@ function parseItems(items) {
 }
 
 /** Vorschau für das Codefeld im Checkout. */
-function checkDiscount(code, items) {
+function checkDiscount(code, items, eventId) {
   const wanted = parseItems(items);
   if (!wanted.length) throw new UserError('Bitte wähle zuerst deine Tickets.');
-  const p = priceOrder(wanted, code);
+  const p = priceOrder(wanted, code, eventId);
   if (!p.code) throw new UserError('Bitte gib einen Rabattcode ein.');
-  return { code: p.code, percent: p.percent, discountCents: p.discountCents, total: p.total, applied: p.applied, maxTickets: DC.maxTicketsPerCode || null };
+  return { code: p.code, percent: p.percent, discountCents: p.discountCents, total: p.total, applied: p.applied, maxTickets: p.maxTickets, appliesTo: p.appliesTo };
 }
 
 /** Newsletter-Anmeldung vormerken. Der Token kommt in den Bestätigungslink. */
@@ -232,15 +293,16 @@ function createOrder({ eventId, items, name, email, provider, discountCode }) {
       throw new UserError(`Es sind nur noch ${av.remaining} Plätze frei.`, 409);
     }
 
-    const pricing = priceOrder(wanted, discountCode);
+    const pricing = priceOrder(wanted, discountCode, ev.id);
+    if (pricing.total === 0) provider = 'voucher'; // Freikarte: nichts zu bezahlen, server.js schließt sie ohne Stripe ab
     const id = newId(16);
     const created = nowIso();
     const expires = new Date(Date.now() + config.reservationMinutes * 60000).toISOString();
-    db.prepare(`INSERT INTO orders (id, event_id, name, email, status, total_cents, provider, created_at, expires_at, discount_code, discount_cents)
-                VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?)`)
-      .run(id, ev.id, name, email, pricing.total, provider, created, expires, pricing.code, pricing.discountCents);
-    const ins = db.prepare(`INSERT INTO tickets (id, order_id, event_id, type, price_cents, status) VALUES (?, ?, ?, ?, ?, 'pending')`);
-    for (const t of pricing.tickets) ins.run(newId(12), id, ev.id, t.type, t.price);
+    db.prepare(`INSERT INTO orders (id, event_id, name, email, status, total_cents, provider, created_at, expires_at, discount_code, discount_cents, discount_kind)
+                VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?)`)
+      .run(id, ev.id, name, email, pricing.total, provider, created, expires, pricing.code, pricing.discountCents, pricing.kind);
+    const ins = db.prepare(`INSERT INTO tickets (id, order_id, event_id, type, price_cents, discount_cents, status) VALUES (?, ?, ?, ?, ?, ?, 'pending')`);
+    for (const t of pricing.tickets) ins.run(newId(12), id, ev.id, t.type, t.price, t.discount);
     return getOrder(id);
   });
 }
@@ -309,11 +371,12 @@ function orderByPayment(ref) {
   return ref ? db.prepare('SELECT * FROM orders WHERE provider_ref = ?').get(ref) : undefined;
 }
 
-/** Voll erstattet: Tickets ungültig, Plätze wieder frei (idempotent). */
+/** Voll erstattet: Tickets ungültig, Plätze wieder frei, Gutschein wieder einlösbar (idempotent). Newsletter-Codes bleiben eingelöst. */
 function markRefunded(orderId) {
   tx(() => {
     db.prepare(`UPDATE orders SET status = 'refunded' WHERE id = ?`).run(orderId);
     db.prepare(`UPDATE tickets SET status = 'void' WHERE order_id = ?`).run(orderId);
+    db.prepare('UPDATE discount_codes SET used_order_id = NULL, used_at = NULL WHERE used_order_id = ? AND batch_id IS NOT NULL').run(orderId);
   });
 }
 
@@ -363,14 +426,14 @@ function checkIn(code, eventId) {
   const m = code.match(/(?:JT1:)?([A-Za-z0-9_-]{16})$/);
   if (!m) return { result: 'invalid', message: 'Kein gültiger Ticket-Code' };
   return tx(() => {
-    const t = db.prepare(`SELECT t.*, o.name, o.status AS order_status FROM tickets t JOIN orders o ON o.id = t.order_id WHERE t.id = ?`).get(m[1]);
+    const t = db.prepare(`SELECT t.*, o.name, o.total_cents, o.status AS order_status FROM tickets t JOIN orders o ON o.id = t.order_id WHERE t.id = ?`).get(m[1]);
     if (!t) return { result: 'invalid', message: 'Ticket unbekannt' };
     const ticket = { id: t.id, type: t.type, typeLabel: typeLabel(t.type), name: t.name, eventId: t.event_id };
     const ev = getEvent(eventId || t.event_id);
     const own = getEvent(t.event_id);
     if (own?.status === 'cancelled') return { result: 'cancelled', message: `Der Termin am ${dateLong(own.date)} ist abgesagt, kein Einlass.`, ticket };
     if (ev?.closed_at || ev?.checked_in_total != null) return { result: 'closed', message: 'Für diesen Termin ist der Einlass beendet.' };
-    if (t.order_status === 'refunded') return { result: 'refunded', message: 'Das Geld wurde erstattet, kein Einlass.', ticket };
+    if (t.order_status === 'refunded') return { result: 'refunded', message: t.total_cents ? 'Das Geld wurde erstattet, kein Einlass.' : 'Die Bestellung wurde storniert, kein Einlass.', ticket };
     if (t.status !== 'valid') return { result: 'invalid', message: 'Ticket nicht bezahlt oder storniert', ticket };
     if (eventId && t.event_id !== eventId) return { result: 'wrong_event', message: `Ticket gilt für ${own ? dateLong(own.date) : t.event_id}`, ticket };
     if (t.checked_in_at) return { result: 'used', message: 'Ticket wurde bereits benutzt', ticket, checkedInAt: t.checked_in_at };
@@ -482,7 +545,7 @@ function allEvents() {
 }
 
 module.exports = {
-  claimMail, mailsDue, setClosed, eventLog, pendingOrders, eventSummary, searchOrders,
+  CODE_CHARS, HELD_SQL, MIN_PAYMENT_CENTS, berlinToday, claimMail, mailsDue, setClosed, eventLog, pendingOrders, eventSummary, searchOrders,
   STATUS, limitFor, occupied, salesOpen, nowIso, newId, EMAIL_RE,
   UserError, attachSession, staleSessions, orderByPayment, markRefunded, notePartialRefund, typeById, getEvent, publicEvent, upcomingEvents, createOrder, getOrder, markPaid,
   cancelPending, expireStale, markEmailSent, checkIn, undoCheckIn, eventStats, adjustDoorSales,

@@ -39,7 +39,7 @@
               <div class="code">${esc(t.id)}</div>
               ${t.type === 'reduced' ? '<div style="color:#b45309;font-size:.85rem;margin-top:6px">Studierendenausweis beim Einlass vorzeigen</div>' : ''}
             </div>`).join('')}</div>
-          <p class="muted" style="margin-top:20px;font-size:.9rem">${(o.lines || []).map((l) => `${l.qty} × ${esc(l.label)}: ${euro(l.cents)}`).join('<br>')}<br>Summe ${euro(o.total)}${o.discount ? ` (Newsletter-Rabatt −${euro(o.discount)})` : ''} · Bestellung ${esc(o.id.slice(0, 8))}<br>
+          <p class="muted" style="margin-top:20px;font-size:.9rem">${(o.lines || []).map((l) => `${l.qty} × ${esc(l.label)}: ${euro(l.cents)}`).join('<br>')}<br>Summe ${euro(o.total)}${o.discount ? ` (${esc(o.discountLabel)} −${euro(o.discount)})` : ''} · Bestellung ${esc(o.id.slice(0, 8))}<br>
             ${esc(o.taxNote)}<br>Einlass ab 18 Jahren. Fotografieren erlaubt, Filmen nicht.<br>${esc(o.organizer)}</p>`;
       } else if (o.status === 'pending') {
         const slow = Date.now() - started > 60000;
@@ -48,7 +48,7 @@
           : 'Das dauert meist nur ein paar Sekunden. Deine Tickets erscheinen gleich hier.'}</p>`;
         setTimeout(show, slow ? 15000 : 4000);
       } else if (o.status === 'refunded') {
-        out.innerHTML = `<h1>Bestellung erstattet</h1>${head}<p>Das Geld für diese Bestellung wurde erstattet. Die Tickets sind nicht mehr gültig.</p>`;
+        out.innerHTML = `<h1>Bestellung ${o.total ? 'erstattet' : 'storniert'}</h1>${head}<p>${o.total ? 'Das Geld für diese Bestellung wurde erstattet. ' : ''}Die Tickets sind nicht mehr gültig.</p>`;
       } else {
         out.innerHTML = `<h1>Bestellung ${o.status === 'expired' ? 'abgelaufen' : 'storniert'}</h1>${head}<p>Die Reservierung ist nicht mehr gültig. Du kannst <a href="/#tickets">neue Tickets bestellen</a>.</p>`;
       }

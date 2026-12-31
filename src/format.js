@@ -70,7 +70,10 @@ const NO_WITHDRAWAL = 'Kein Widerrufsrecht: Die Bestellung kann nicht widerrufen
 
 const escapeHtml = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+/** Woher der Rabatt einer Bestellung kommt, für Belege und Stripe. */
+const discountLabel = (order) => (order.discount_kind === 'voucher' ? 'Gutschein' : 'Newsletter-Rabatt');
+
 /** Kurze Bestellnummer für Belege. Der volle Wert ist der geheime Link zur Bestellung. */
 const orderNo = (id) => id.slice(0, 8);
 
-module.exports = { venueOf, legalLinks, NO_WITHDRAWAL, orderNo, euro, dateLong, typeLabel, escapeHtml, taxNote, organizerLine, vatCents, orderLines, ticketLabels, seatsOf };
+module.exports = { discountLabel, venueOf, legalLinks, NO_WITHDRAWAL, orderNo, euro, dateLong, typeLabel, escapeHtml, taxNote, organizerLine, vatCents, orderLines, ticketLabels, seatsOf };
