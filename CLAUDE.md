@@ -8,6 +8,7 @@ Ticketseite von Jokes & Tonic mit **echtem Verkauf**. Aufbau: [`README.md`](READ
 - **Nie selbst mergen**, auch kein Auto-Merge. Das macht der Inhaber des Repos.
 - **Ein Push auf `main` geht sofort live** auf Render. Ein Merge zählt als Push.
 - Vor jedem Pull Request muss `npm test` grün sein. Tests nicht überspringen oder abschwächen, damit sie grün werden.
+- Jede Testdatei lädt als Erstes `require('./clock')` (feste Testuhr). Tests dürfen nie vom echten Datum abhängen.
 
 ## Geheimnisse
 

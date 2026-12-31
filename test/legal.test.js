@@ -1,4 +1,5 @@
 // Rechtstexte: keine Platzhalter, auf jeder Seite, in Mails und im PDF verlinkt, keine Dateien von Drittservern.
+require('./clock');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
